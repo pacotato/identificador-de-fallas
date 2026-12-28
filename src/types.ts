@@ -1,0 +1,233 @@
+export type Provider = 'gemini';
+export type Language = 'es' | 'va';
+export type FallaCategory = 'grande' | 'infantil' | 'desconocido';
+export type ConfidenceLevel = 'alta' | 'media' | 'baja';
+export type FieldCertainty = 'confirmado' | 'probable' | 'desconocido';
+export type ReferenceSource = 'wikimedia' | 'valencia_boceto' | 'flickr';
+
+export type MatchSource =
+  | 'local_archive'
+  | 'reference_catalog'
+  | 'ai_with_lens'
+  | 'ai_with_opendata'
+  | 'ai_vision'
+  | 'local_gps_only';
+
+export interface ExifHints {
+  dateTaken?: string;
+  year?: number;
+  latitude?: number;
+  longitude?: number;
+  camera?: string;
+}
+
+export interface VisualSignature {
+  dHash: string;
+  colorVec: number[];
+}
+
+export interface LensMatch {
+  title: string;
+  link: string;
+  source?: string;
+  thumbnail?: string;
+  isSpecialistSource?: boolean;
+  pageSnippet?: string;
+}
+
+export interface AnalysisDiagnostics {
+  lensStatus: 'ok' | 'no_matches' | 'error' | 'skipped';
+  lensMatchesCount: number;
+  lensSpecialistCount: number;
+  lensEnrichedPages: number;
+  lensError?: string;
+  detectivePassUsed?: boolean;
+  detectiveCatalogHits?: number;
+  detectiveWebHits?: number;
+  geminiSearchUsed: boolean;
+  localImagesChecked: number;
+  gpsNearbyCount: number;
+  historicalChecked: boolean;
+}
+
+export interface OfficialFallaRecord {
+  id: string;
+  censoId: number;
+  category: FallaCategory;
+  year: number | null;
+  commission: string;
+  artist: string | null;
+  motto: string | null;
+  section: string | null;
+  foundingYear: number | null;
+  bocetoUrl: string | null;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface HistoricalFallaRecord {
+  id: string;
+  year: number;
+  commission: string;
+  artist: string | null;
+  motto: string | null;
+  category: FallaCategory;
+  section: string | null;
+  award: string | null;
+  sourceUrl: string;
+}
+
+export interface NearbyCommission extends OfficialFallaRecord {
+  distanceMeters: number;
+}
+
+export interface ReferenceImageRecord {
+  id: string;
+  source: ReferenceSource;
+  title: string;
+  year: number | null;
+  commission: string | null;
+  artist: string | null;
+  motto: string | null;
+  category: FallaCategory;
+  section: string | null;
+  pageUrl: string;
+  thumbUrl: string;
+  lat: number | null;
+  lng: number | null;
+  similarity?: number;
+}
+
+export interface ArchivedFalla {
+  id: number;
+  year: number | null;
+  artist: string | null;
+  commission: string;
+  motto: string | null;
+  category: FallaCategory;
+  section: string | null;
+  award: string | null;
+  neighborhood: string | null;
+  notes: string | null;
+  thumbDataUrl: string;
+  createdAt: string;
+  similarity?: number;
+}
+
+export interface DatabaseStats {
+  officialCount: number;
+  officialGrandes: number;
+  officialInfantiles: number;
+  officialYear: number | null;
+  lastOfficialSync: string | null;
+  historicalCount: number;
+  archivedCount: number;
+  referenceTotal: number;
+  referenceWikimedia: number;
+  referenceBocetos: number;
+  referenceFlickr: number;
+}
+
+export interface IndexingProgress {
+  running: boolean;
+  source: ReferenceSource | 'wikipedia_history' | null;
+  processed: number;
+  total: number;
+  added: number;
+  lastMessage: string | null;
+}
+
+export interface FallaCandidate {
+  year: number | null;
+  artist: string | null;
+  commission: string | null;
+  motto?: string | null;
+  reason: string;
+}
+
+export interface GroundingSource {
+  title: string;
+  url: string;
+}
+
+export interface FieldCertaintyMap {
+  year: FieldCertainty;
+  artist: FieldCertainty;
+  commission: FieldCertainty;
+}
+
+export interface FallaIdentification {
+  isFalla: boolean;
+  nonFallaReason?: string | null;
+  year: number | null;
+  yearRange?: string | null;
+  artist: string | null;
+  commission: string | null;
+  commissionNumber?: string | null;
+  motto?: string | null;
+  category: FallaCategory;
+  section?: string | null;
+  award?: string | null;
+  neighborhood?: string | null;
+  confidence: ConfidenceLevel;
+  confidenceScore: number;
+  fieldCertainty: FieldCertaintyMap;
+  uncertainNotice?: string | null;
+  catalogCrossCheck?: string | null;
+  visualClues: string[];
+  summary: string;
+  alternatives: FallaCandidate[];
+  sources: GroundingSource[];
+  lensMatches?: LensMatch[];
+  referenceMatches?: ReferenceImageRecord[];
+  nearbyCommissions?: NearbyCommission[];
+  diagnostics?: AnalysisDiagnostics;
+  matchSource: MatchSource;
+  localArchiveMatchId?: number;
+  providerUsed: Provider | 'local';
+  modelUsed: string;
+  searchGrounded: boolean;
+  analyzedAt: string;
+}
+
+export interface ServerConfigResponse {
+  serpApiConfiguredOnServer: boolean;
+  gemini: {
+    configuredOnServer: boolean;
+    defaultModel: string;
+    models: string[];
+  };
+  database: DatabaseStats;
+  indexing: IndexingProgress;
+}
+
+export interface PreparedImage {
+  fileName: string;
+  mimeType: string;
+  base64: string;
+  lensBase64: string;
+  previewUrl: string;
+  thumbDataUrl: string;
+  width: number;
+  height: number;
+  exif: ExifHints | null;
+  visualSignature: VisualSignature;
+}
+
+export interface ClientSettings {
+  geminiModel: string;
+  geminiApiKey: string;
+  serpApiKey: string;
+  useSearchGrounding: boolean;
+  useSerpApiLens: boolean;
+  useExifHints: boolean;
+}
+
+export interface HistoryEntry {
+  id: string;
+  createdAt: string;
+  fileName: string;
+  thumbDataUrl: string;
+  result: FallaIdentification;
+  isExample?: boolean;
+}

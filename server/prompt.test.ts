@@ -1,0 +1,267 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildUserPrompt,
+  filterLinksForIdentifiedFalla,
+  parseIdentificationResponse,
+} from './prompt.js';
+import { computeVisualSimilarity, searchCatalogByKeywords } from './db.js';
+import { isFallaRelevantMatch, isSpecialistFallaUrl, rankLensMatches } from './lens.js';
+
+test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
+  const raw = `Aquí tienes la ficha:
+\`\`\`json
+{
+  "isFalla": true,
+  "year": "2023",
+  "artist": "David Sánchez Llongo",
+  "commission": "Exposición - Micer Mascó",
+  "motto": "Kromàtica",
+  "category": "Falla Grande",
+  "section": "Sección Especial",
+  "award": "1º Premio",
+  "confidence": "alta",
+  "confidenceScore": 94.6,
+  "fieldCertainty": {
+    "year": "confirmado",
+    "artist": "confirmado",
+    "commission": "confirmado"
+  },
+  "visualClues": ["Cartel visible", "Estilo cromático"],
+  "summary": "Falla ganadora de 2023.",
+  "alternatives": []
+}
+\`\`\`
+`;
+
+  const result = parseIdentificationResponse({
+    rawText: raw,
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-2.5-flash',
+    searchGrounded: true,
+    matchSource: 'ai_with_lens',
+    sources: [
+      { title: 'Fallas.com', url: 'https://www.fallas.com/a' },
+      { title: 'Duplicate', url: 'https://www.fallas.com/a' },
+    ],
+  });
+
+  assert.equal(result.isFalla, true);
+  assert.equal(result.year, 2023);
+  assert.equal(result.artist, 'David Sánchez Llongo');
+  assert.equal(result.commission, 'Exposición - Micer Mascó');
+  assert.equal(result.category, 'grande');
+  assert.equal(result.confidence, 'alta');
+  assert.equal(result.confidenceScore, 95);
+  assert.equal(result.fieldCertainty.artist, 'confirmado');
+  assert.equal(result.sources.length, 1);
+});
+
+test('honesty guardrail prevents uncorroborated overconfidence', () => {
+  const raw = JSON.stringify({
+    isFalla: true,
+    year: 2017,
+    artist: 'Artista Adivinado',
+    commission: 'Falla Inventada',
+    category: 'grande',
+    confidence: 'alta',
+    confidenceScore: 95,
+    fieldCertainty: {
+      year: 'confirmado',
+      artist: 'confirmado',
+      commission: 'confirmado',
+    },
+    visualClues: ['Figuras coloridas en una calle de València'],
+    summary: 'Parece una falla.',
+    alternatives: [],
+  });
+
+  const result = parseIdentificationResponse({
+    rawText: raw,
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    matchSource: 'ai_vision',
+    sources: [],
+  });
+
+  // Without external corroboration or readable plaque, must downgrade to media & probable!
+  assert.equal(result.confidence, 'media');
+  assert.ok(result.confidenceScore <= 72);
+  assert.equal(result.fieldCertainty.artist, 'probable');
+  assert.ok(result.uncertainNotice && result.uncertainNotice.length > 10);
+});
+
+test('honesty guardrail clears unconfirmed guesses on low confidence and moves them to alternatives', () => {
+  const raw = JSON.stringify({
+    isFalla: true,
+    year: 2012,
+    artist: 'Posible Artista',
+    commission: 'Posible Comisión',
+    category: 'grande',
+    confidence: 'baja',
+    confidenceScore: 32,
+    fieldCertainty: {
+      year: 'probable',
+      artist: 'probable',
+      commission: 'probable',
+    },
+    visualClues: ['Foto borrosa sin carteles'],
+    summary: 'No es seguro.',
+    alternatives: [],
+  });
+
+  const result = parseIdentificationResponse({
+    rawText: raw,
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    matchSource: 'ai_vision',
+    sources: [],
+  });
+
+  assert.equal(result.confidence, 'baja');
+  assert.equal(result.year, null);
+  assert.equal(result.artist, null);
+  assert.equal(result.commission, null);
+  assert.equal(result.fieldCertainty.commission, 'desconocido');
+  assert.equal(result.alternatives.length, 1);
+  assert.equal(result.alternatives[0].commission, 'Posible Comisión');
+  assert.ok(result.uncertainNotice);
+});
+
+test('lens specialist & relevance filter rejects non-Fallas Wikipedia articles like Concorde airplane', () => {
+  assert.equal(isSpecialistFallaUrl('https://www.cendradigital.com/2023/falla'), true);
+  assert.equal(isSpecialistFallaUrl('https://bdfallas.com/fallas/123'), true);
+  assert.equal(isSpecialistFallaUrl('https://es.wikipedia.org/wiki/Concorde'), false);
+
+  assert.equal(
+    isFallaRelevantMatch({
+      title: 'Concorde - Wikipedia, la enciclopedia libre',
+      link: 'https://es.wikipedia.org/wiki/Concorde',
+      isSpecialistSource: false,
+    }),
+    false
+  );
+
+  assert.equal(
+    isFallaRelevantMatch({
+      title: 'Falla Municipal 1981 Concorde - Distrito Fallas',
+      link: 'https://www.distritofallas.com/falla-1981/',
+      isSpecialistSource: true,
+    }),
+    true
+  );
+
+  const ranked = rankLensMatches([
+    { title: 'Falla 2024', link: 'https://example.com/1', isSpecialistSource: false },
+    { title: 'Falla Convento 2024', link: 'https://www.cendradigital.com/1', isSpecialistSource: true },
+  ]);
+  assert.equal(ranked[0].link, 'https://www.cendradigital.com/1');
+});
+
+test('searchCatalogByKeywords finds 1981 Concorde Falla in local SQLite historical DB', () => {
+  const hits = searchCatalogByKeywords(['Concorde', 'avión supersónico'], 5);
+  assert.ok(hits.length >= 1, 'Expected at least 1 hit for Concorde');
+  assert.equal(hits[0].year, 1981);
+  assert.match(hits[0].artist ?? '', /Vicente Luna/i);
+});
+
+test('buildUserPrompt includes EXIF, Open Data commissions, Google Lens matches, and user hint', () => {
+  const prompt = buildUserPrompt({
+    language: 'va',
+    userHint: 'Crec que és de Russafa',
+    exifHints: {
+      dateTaken: '2024-03-17',
+      year: 2024,
+      latitude: 39.4621,
+      longitude: -0.3735,
+    },
+    nearbyCommissions: [
+      {
+        id: 'grande-1',
+        censoId: 1,
+        category: 'grande',
+        year: 2026,
+        commission: 'Plaça Mercat Central',
+        artist: 'Palacio i Serra Artesans',
+        motto: 'Indio-tades',
+        section: '1A',
+        foundingYear: 1797,
+        bocetoUrl: null,
+        lat: 39.4734,
+        lng: -0.378,
+        distanceMeters: 18,
+      },
+    ],
+    lensMatches: [
+      {
+        title: 'Falla Mercat Central 2024 - Cendra Digital',
+        link: 'https://www.cendradigital.com/ejemplo',
+        source: 'Cendra Digital',
+        isSpecialistSource: true,
+      },
+    ],
+  });
+
+  assert.match(prompt, /2024-03-17/);
+  assert.match(prompt, /Plaça Mercat Central/);
+  assert.match(prompt, /\[PORTAL FALLERO\]/);
+  assert.match(prompt, /Russafa/);
+});
+
+test('filterLinksForIdentifiedFalla keeps only pages talking about the identified falla', () => {
+  const filtered = filterLinksForIdentifiedFalla(
+    [
+      {
+        title: 'Fallas 2026 en Valencia - Cendra Digital',
+        link: 'https://www.cendradigital.com/',
+        isSpecialistSource: true,
+      },
+      {
+        title: 'Falla Convento Jerusalén 2024 - Cendra Digital',
+        link: 'https://www.cendradigital.com/2024/convento',
+        isSpecialistSource: true,
+        pageSnippet: 'Falla plantada por David Sánchez Llongo en 2024.',
+      },
+      {
+        title: 'La falla del Concorde de 1981 en el Ayuntamiento - Distrito Fallas',
+        link: 'https://www.distritofallas.com/1981-concorde/',
+        isSpecialistSource: true,
+        pageSnippet: 'Obra de Vicente Luna Cerveró bajo el lema Concorde... Concordia.',
+      },
+      {
+        title: 'El avión Concorde en la Plaza del Ayuntamiento (Fallas 1981)',
+        link: 'https://www.lasprovincias.es/fallas/concorde-1981.html',
+        isSpecialistSource: false,
+      },
+    ],
+    {
+      year: 1981,
+      commission: 'Plaza del Ayuntamiento (Falla Municipal)',
+      artist: 'Vicente Luna Cerveró',
+      motto: 'Concorde... Concordia',
+      searchKeywords: ['Concorde', 'avión'],
+    }
+  );
+
+  assert.equal(filtered.length, 2);
+  assert.ok(filtered.every((m) => m.link.includes('concorde')));
+});
+
+test('computeVisualSimilarity gives 100 for identical signatures and low score for opposite ones', () => {
+  const vecA = Array.from({ length: 192 }, (_, i) => (i % 2 === 0 ? 0.9 : 0.1));
+  const vecB = Array.from({ length: 192 }, (_, i) => (i % 2 === 0 ? 0.1 : 0.9));
+
+  const exact = computeVisualSimilarity(
+    { dHash: 'abcdef0123456789', colorVec: vecA },
+    { dHash: 'abcdef0123456789', colorVec: vecA }
+  );
+  const opposite = computeVisualSimilarity(
+    { dHash: '0000000000000000', colorVec: vecA },
+    { dHash: 'ffffffffffffffff', colorVec: vecB }
+  );
+
+  assert.equal(exact, 100);
+  assert.ok(opposite < 35, `Expected low similarity, got ${opposite}`);
+});

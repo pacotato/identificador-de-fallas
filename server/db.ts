@@ -1,0 +1,1424 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import type {
+  ArchivedFalla,
+  DatabaseStats,
+  FallaCategory,
+  HistoricalFallaRecord,
+  NearbyCommission,
+  OfficialFallaRecord,
+  ReferenceImageRecord,
+  ReferenceSource,
+  VisualSignature,
+} from './types.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectRoot = path.resolve(__dirname, '..');
+const dataDir = path.join(projectRoot, 'data');
+const dbPath = path.join(dataDir, 'fallaid.db');
+const seedPath = path.join(projectRoot, 'seed', 'fallaid-seed.json.gz');
+
+const VALENCIA_GRANDES_URL =
+  'https://geoportal.valencia.es/server/rest/services/OPENDATA/Turismo/MapServer/215/query?where=1=1&outFields=*&f=geojson';
+const VALENCIA_INFANTILES_URL =
+  'https://geoportal.valencia.es/server/rest/services/OPENDATA/Turismo/MapServer/0/query?where=1=1&outFields=*&f=geojson';
+
+let dbInstance: DatabaseSync | null = null;
+
+export function getDb(): DatabaseSync {
+  if (dbInstance) return dbInstance;
+  fs.mkdirSync(dataDir, { recursive: true });
+  const db = new DatabaseSync(dbPath);
+
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS official_catalog (
+      id TEXT PRIMARY KEY,
+      censo_id INTEGER NOT NULL,
+      category TEXT NOT NULL,
+      year INTEGER,
+      commission TEXT NOT NULL,
+      artist TEXT,
+      motto TEXT,
+      section TEXT,
+      founding_year INTEGER,
+      boceto_url TEXT,
+      lat REAL,
+      lng REAL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_official_commission ON official_catalog(commission);
+    CREATE INDEX IF NOT EXISTS idx_official_artist ON official_catalog(artist);
+
+    CREATE TABLE IF NOT EXISTS historical_fallas (
+      id TEXT PRIMARY KEY,
+      year INTEGER NOT NULL,
+      commission TEXT NOT NULL,
+      artist TEXT,
+      motto TEXT,
+      category TEXT NOT NULL DEFAULT 'grande',
+      section TEXT,
+      award TEXT,
+      source_url TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_hist_year ON historical_fallas(year);
+    CREATE INDEX IF NOT EXISTS idx_hist_commission ON historical_fallas(commission);
+
+    CREATE TABLE IF NOT EXISTS archived_fallas (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      year INTEGER,
+      artist TEXT,
+      commission TEXT NOT NULL,
+      motto TEXT,
+      category TEXT NOT NULL DEFAULT 'grande',
+      section TEXT,
+      award TEXT,
+      neighborhood TEXT,
+      notes TEXT,
+      thumb_data_url TEXT NOT NULL,
+      dhash TEXT NOT NULL,
+      color_vec TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS reference_images (
+      id TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      title TEXT NOT NULL,
+      year INTEGER,
+      commission TEXT,
+      artist TEXT,
+      motto TEXT,
+      category TEXT NOT NULL DEFAULT 'grande',
+      section TEXT,
+      page_url TEXT NOT NULL,
+      thumb_url TEXT NOT NULL,
+      lat REAL,
+      lng REAL,
+      dhash TEXT NOT NULL,
+      color_vec TEXT NOT NULL,
+      indexed_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ref_source ON reference_images(source);
+    CREATE INDEX IF NOT EXISTS idx_ref_year ON reference_images(year);
+  `);
+
+  dbInstance = db;
+  return db;
+}
+
+interface GeoJsonFeature {
+  geometry?: {
+    type?: string;
+    coordinates?: [number, number];
+  } | null;
+  properties?: Record<string, unknown>;
+}
+
+interface GeoJsonCollection {
+  features?: GeoJsonFeature[];
+}
+
+function cleanText(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.replace(/\s+/g, ' ').trim();
+  if (!trimmed || trimmed === '-' || trimmed.toLowerCase() === 'null') return null;
+  return trimmed;
+}
+
+function extractYearFromBoceto(url: string | null): number | null {
+  if (!url) return null;
+  const match = url.match(/\/(20\d{2})_\d+_/);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return parsed >= 2000 && parsed <= 2100 ? parsed : null;
+}
+
+function parseGeoJsonLayer(
+  collection: GeoJsonCollection,
+  category: 'grande' | 'infantil'
+): OfficialFallaRecord[] {
+  const features = Array.isArray(collection.features) ? collection.features : [];
+  const records: OfficialFallaRecord[] = [];
+
+  for (const feature of features) {
+    const props = feature.properties ?? {};
+    const censoId = Number(props.id_falla);
+    const commission = cleanText(props.nombre);
+    if (!Number.isFinite(censoId) || !commission) continue;
+
+    const rawBoceto = cleanText(props.boceto);
+    const bocetoUrl = rawBoceto ? rawBoceto.replace(/^http:\/\//i, 'https://') : null;
+    const year = extractYearFromBoceto(bocetoUrl);
+    const coords = feature.geometry?.coordinates;
+    const lng = Array.isArray(coords) && typeof coords[0] === 'number' ? coords[0] : null;
+    const lat = Array.isArray(coords) && typeof coords[1] === 'number' ? coords[1] : null;
+
+    const foundingYear =
+      typeof props.anyo_fundacion === 'number' && props.anyo_fundacion > 1700
+        ? props.anyo_fundacion
+        : null;
+
+    records.push({
+      id: `${category}-${censoId}`,
+      censoId,
+      category,
+      year,
+      commission,
+      artist: cleanText(props.artista),
+      motto: cleanText(props.lema),
+      section: cleanText(props.seccion),
+      foundingYear,
+      bocetoUrl,
+      lat,
+      lng,
+    });
+  }
+
+  return records;
+}
+
+export async function syncValenciaOpenData(): Promise<DatabaseStats> {
+  const [grandesRes, infantilesRes] = await Promise.all([
+    fetch(VALENCIA_GRANDES_URL, { signal: AbortSignal.timeout(20000) }),
+    fetch(VALENCIA_INFANTILES_URL, { signal: AbortSignal.timeout(20000) }),
+  ]);
+
+  if (!grandesRes.ok || !infantilesRes.ok) {
+    throw new Error(
+      `No se pudo descargar el catálogo oficial del Geoportal de València (HTTP ${grandesRes.status}/${infantilesRes.status}).`
+    );
+  }
+
+  const [grandesJson, infantilesJson] = (await Promise.all([
+    grandesRes.json(),
+    infantilesRes.json(),
+  ])) as [GeoJsonCollection, GeoJsonCollection];
+
+  const records = [
+    ...parseGeoJsonLayer(grandesJson, 'grande'),
+    ...parseGeoJsonLayer(infantilesJson, 'infantil'),
+  ];
+
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM official_catalog');
+    const insert = db.prepare(`
+      INSERT INTO official_catalog (
+        id, censo_id, category, year, commission, artist, motto, section,
+        founding_year, boceto_url, lat, lng, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const rec of records) {
+      insert.run(
+        rec.id,
+        rec.censoId,
+        rec.category,
+        rec.year,
+        rec.commission,
+        rec.artist,
+        rec.motto,
+        rec.section,
+        rec.foundingYear,
+        rec.bocetoUrl,
+        rec.lat,
+        rec.lng,
+        now
+      );
+    }
+
+    db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('last_official_sync', ?)`).run(now);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return getDatabaseStats();
+}
+
+export function replaceHistoricalFallas(records: HistoricalFallaRecord[]): DatabaseStats {
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM historical_fallas');
+    const insert = db.prepare(`
+      INSERT OR REPLACE INTO historical_fallas (
+        id, year, commission, artist, motto, category, section, award, source_url, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const rec of records) {
+      insert.run(
+        rec.id,
+        rec.year,
+        rec.commission,
+        rec.artist,
+        rec.motto,
+        rec.category,
+        rec.section,
+        rec.award,
+        rec.sourceUrl,
+        now
+      );
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return getDatabaseStats();
+}
+
+export function searchHistoricalFallas(query: string, limit = 40): HistoricalFallaRecord[] {
+  const db = getDb();
+  const q = query.trim();
+
+  const rows = (
+    q.length > 0
+      ? db
+          .prepare(
+            `SELECT id, year, commission, artist, motto, category, section, award, source_url
+             FROM historical_fallas
+             WHERE commission LIKE ? OR artist LIKE ? OR motto LIKE ? OR CAST(year AS TEXT) = ?
+             ORDER BY year DESC, commission ASC
+             LIMIT ?`
+          )
+          .all(`%${q}%`, `%${q}%`, `%${q}%`, q, limit)
+      : db
+          .prepare(
+            `SELECT id, year, commission, artist, motto, category, section, award, source_url
+             FROM historical_fallas
+             ORDER BY year DESC, commission ASC
+             LIMIT ?`
+          )
+          .all(limit)
+  ) as Array<{
+    id: string;
+    year: number;
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    award: string | null;
+    source_url: string;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    year: r.year,
+    commission: r.commission,
+    artist: r.artist,
+    motto: r.motto,
+    category: r.category,
+    section: r.section,
+    award: r.award,
+    sourceUrl: r.source_url,
+  }));
+}
+
+export function searchCatalogByKeywords(
+  keywords: string[],
+  limit = 8
+): Array<{
+  source: 'Histórico Wikipedia' | 'Open Data València' | 'Banco de Imágenes';
+  year: number | null;
+  commission: string;
+  artist: string | null;
+  motto: string | null;
+  category: FallaCategory;
+  section: string | null;
+  url?: string;
+}> {
+  const STOPWORDS = new Set([
+    'falla',
+    'fallas',
+    'falles',
+    'valencia',
+    'monumento',
+    'ninot',
+    'ninots',
+    'grande',
+    'infantil',
+    'figura',
+    'figuras',
+    'plaza',
+    'calle',
+    'edificio',
+    'edificios',
+    'remate',
+    'color',
+    'colores',
+  ]);
+
+  const tokens = Array.from(
+    new Set(
+      keywords
+        .flatMap((k) => normalizeForCompare(k).split(' '))
+        .filter((w) => w.length >= 4 && !STOPWORDS.has(w))
+    )
+  ).slice(0, 6);
+
+  if (tokens.length === 0) return [];
+
+  const db = getDb();
+  const scored: Array<{
+    score: number;
+    source: 'Histórico Wikipedia' | 'Open Data València' | 'Banco de Imágenes';
+    year: number | null;
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    url?: string;
+  }> = [];
+
+  const scoreText = (haystack: string): number => {
+    const norm = normalizeForCompare(haystack);
+    let hits = 0;
+    for (const tok of tokens) {
+      if (norm.includes(tok)) hits++;
+    }
+    return hits;
+  };
+
+  // 1) Historical Fallas (1887–2026: Falla del Ayuntamiento & Sección Especial winners)
+  const histRows = db
+    .prepare(
+      'SELECT year, commission, artist, motto, category, section, source_url FROM historical_fallas'
+    )
+    .all() as Array<{
+    year: number;
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    source_url: string;
+  }>;
+
+  for (const r of histRows) {
+    const hits = scoreText(`${r.commission} ${r.artist ?? ''} ${r.motto ?? ''}`);
+    if (hits > 0) {
+      scored.push({
+        score: hits * 3 + (r.motto && scoreText(r.motto) > 0 ? 2 : 0),
+        source: 'Histórico Wikipedia',
+        year: r.year,
+        commission: r.commission,
+        artist: r.artist,
+        motto: r.motto,
+        category: r.category,
+        section: r.section,
+        url: r.source_url,
+      });
+    }
+  }
+
+  // 2) Official València Open Data catalog
+  const offRows = db
+    .prepare(
+      'SELECT year, commission, artist, motto, category, section, boceto_url FROM official_catalog'
+    )
+    .all() as Array<{
+    year: number | null;
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    boceto_url: string | null;
+  }>;
+
+  for (const r of offRows) {
+    const hits = scoreText(`${r.commission} ${r.artist ?? ''} ${r.motto ?? ''}`);
+    if (hits > 0) {
+      scored.push({
+        score: hits * 2 + (r.motto && scoreText(r.motto) > 0 ? 2 : 0),
+        source: 'Open Data València',
+        year: r.year,
+        commission: r.commission,
+        artist: r.artist,
+        motto: r.motto,
+        category: r.category,
+        section: r.section,
+        url: r.boceto_url ?? undefined,
+      });
+    }
+  }
+
+  // 3) Reference images titles (Wikimedia / Flickr)
+  const refRows = db
+    .prepare(
+      `SELECT year, title, commission, artist, motto, category, section, page_url
+       FROM reference_images WHERE source IN ('wikimedia', 'flickr')`
+    )
+    .all() as Array<{
+    year: number | null;
+    title: string;
+    commission: string | null;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    page_url: string;
+  }>;
+
+  for (const r of refRows) {
+    const hits = scoreText(`${r.title} ${r.commission ?? ''} ${r.motto ?? ''}`);
+    if (hits > 0) {
+      scored.push({
+        score: hits * 2,
+        source: 'Banco de Imágenes',
+        year: r.year,
+        commission: r.commission ?? r.title,
+        artist: r.artist,
+        motto: r.motto ?? r.title,
+        category: r.category,
+        section: r.section,
+        url: r.page_url,
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const seenKey = new Set<string>();
+  const unique = [];
+  for (const item of scored) {
+    const key = `${item.year ?? 'x'}-${normalizeForCompare(item.commission)}-${normalizeForCompare(item.motto ?? '')}`;
+    if (seenKey.has(key)) continue;
+    seenKey.add(key);
+    unique.push({
+      source: item.source,
+      year: item.year,
+      commission: item.commission,
+      artist: item.artist,
+      motto: item.motto,
+      category: item.category,
+      section: item.section,
+      url: item.url,
+    });
+    if (unique.length >= limit) break;
+  }
+  return unique;
+}
+
+export function getDatabaseStats(): DatabaseStats {
+  const db = getDb();
+  const counts = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total,
+         SUM(CASE WHEN category = 'grande' THEN 1 ELSE 0 END) AS grandes,
+         SUM(CASE WHEN category = 'infantil' THEN 1 ELSE 0 END) AS infantiles,
+         MAX(year) AS max_year
+       FROM official_catalog`
+    )
+    .get() as {
+    total: number;
+    grandes: number | null;
+    infantiles: number | null;
+    max_year: number | null;
+  };
+
+  const hist = db.prepare('SELECT COUNT(*) AS total FROM historical_fallas').get() as {
+    total: number;
+  };
+
+  const archived = db.prepare('SELECT COUNT(*) AS total FROM archived_fallas').get() as {
+    total: number;
+  };
+
+  const refs = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total,
+         SUM(CASE WHEN source = 'wikimedia' THEN 1 ELSE 0 END) AS wikimedia,
+         SUM(CASE WHEN source = 'valencia_boceto' THEN 1 ELSE 0 END) AS bocetos,
+         SUM(CASE WHEN source = 'flickr' THEN 1 ELSE 0 END) AS flickr
+       FROM reference_images`
+    )
+    .get() as {
+    total: number;
+    wikimedia: number | null;
+    bocetos: number | null;
+    flickr: number | null;
+  };
+
+  const syncRow = db
+    .prepare(`SELECT value FROM meta WHERE key = 'last_official_sync'`)
+    .get() as { value: string } | undefined;
+
+  return {
+    officialCount: Number(counts?.total ?? 0),
+    officialGrandes: Number(counts?.grandes ?? 0),
+    officialInfantiles: Number(counts?.infantiles ?? 0),
+    officialYear: counts?.max_year ?? null,
+    lastOfficialSync: syncRow?.value ?? null,
+    historicalCount: Number(hist?.total ?? 0),
+    archivedCount: Number(archived?.total ?? 0),
+    referenceTotal: Number(refs?.total ?? 0),
+    referenceWikimedia: Number(refs?.wikimedia ?? 0),
+    referenceBocetos: Number(refs?.bocetos ?? 0),
+    referenceFlickr: Number(refs?.flickr ?? 0),
+  };
+}
+
+export function getAllOfficialRecords(): OfficialFallaRecord[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, censo_id, category, year, commission, artist, motto, section, founding_year, boceto_url, lat, lng
+       FROM official_catalog`
+    )
+    .all() as Array<{
+    id: string;
+    censo_id: number;
+    category: FallaCategory;
+    year: number | null;
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    section: string | null;
+    founding_year: number | null;
+    boceto_url: string | null;
+    lat: number | null;
+    lng: number | null;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    censoId: r.censo_id,
+    category: r.category,
+    year: r.year,
+    commission: r.commission,
+    artist: r.artist,
+    motto: r.motto,
+    section: r.section,
+    foundingYear: r.founding_year,
+    bocetoUrl: r.boceto_url,
+    lat: r.lat,
+    lng: r.lng,
+  }));
+}
+
+function normalizeForCompare(str: string): string {
+  return str
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function commissionMatchesTarget(candidate: string, target: string): number {
+  const rowNorm = normalizeForCompare(candidate);
+  const targetNorm = normalizeForCompare(target);
+  if (rowNorm === targetNorm) return 100;
+  if (
+    (rowNorm.includes('ayuntamiento') || rowNorm.includes('ajuntament') || rowNorm.includes('municipal')) &&
+    (targetNorm.includes('ayuntamiento') || targetNorm.includes('ajuntament') || targetNorm.includes('municipal'))
+  ) {
+    return 95;
+  }
+  const tokens = targetNorm.split(' ').filter((w) => w.length >= 4);
+  if (tokens.length === 0) return 0;
+  let overlap = 0;
+  for (const tok of tokens) {
+    if (rowNorm.includes(tok)) overlap++;
+  }
+  return Math.round((overlap / tokens.length) * 90);
+}
+
+function artistNamesMatch(a: string, b: string): boolean {
+  const a1 = normalizeForCompare(a);
+  const a2 = normalizeForCompare(b);
+  if (a1.includes(a2) || a2.includes(a1)) return true;
+  const a2Tokens = a2.split(' ').filter((w) => w.length >= 4);
+  return a2Tokens.some((tok) => a1.includes(tok));
+}
+
+export function crossCheckAllCatalogs(params: {
+  commission: string | null;
+  year: number | null;
+  artist: string | null;
+  category: FallaCategory;
+}): {
+  sourceName: 'Open Data València' | 'Histórico Wikipedia' | null;
+  matchedYear: number | null;
+  matchedCommission: string | null;
+  matchedArtist: string | null;
+  matchedMotto: string | null;
+  artistMatches: boolean | null;
+} {
+  if (!params.commission || !params.year) {
+    return {
+      sourceName: null,
+      matchedYear: null,
+      matchedCommission: null,
+      matchedArtist: null,
+      matchedMotto: null,
+      artistMatches: null,
+    };
+  }
+
+  const db = getDb();
+
+  // 1) Check official València Open Data catalog
+  const officialRows = db
+    .prepare(
+      `SELECT commission, artist, motto, category, year FROM official_catalog WHERE year = ?`
+    )
+    .all(params.year) as Array<{
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    year: number;
+  }>;
+
+  let bestOfficial: (typeof officialRows)[number] | null = null;
+  let bestOfficialScore = 0;
+  for (const row of officialRows) {
+    if (params.category !== 'desconocido' && row.category !== params.category) continue;
+    const sc = commissionMatchesTarget(row.commission, params.commission);
+    if (sc > bestOfficialScore) {
+      bestOfficialScore = sc;
+      bestOfficial = row;
+    }
+  }
+
+  if (bestOfficial && bestOfficialScore >= 65) {
+    return {
+      sourceName: 'Open Data València',
+      matchedYear: bestOfficial.year,
+      matchedCommission: bestOfficial.commission,
+      matchedArtist: bestOfficial.artist,
+      matchedMotto: bestOfficial.motto,
+      artistMatches:
+        params.artist && bestOfficial.artist
+          ? artistNamesMatch(params.artist, bestOfficial.artist)
+          : null,
+    };
+  }
+
+  // 2) Check Wikipedia Historical Fallas (1887–2026)
+  const histRows = db
+    .prepare(
+      `SELECT commission, artist, motto, category, year FROM historical_fallas WHERE year = ?`
+    )
+    .all(params.year) as Array<{
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    year: number;
+  }>;
+
+  let bestHist: (typeof histRows)[number] | null = null;
+  let bestHistScore = 0;
+  for (const row of histRows) {
+    if (params.category !== 'desconocido' && row.category !== params.category) continue;
+    const sc = commissionMatchesTarget(row.commission, params.commission);
+    if (sc > bestHistScore) {
+      bestHistScore = sc;
+      bestHist = row;
+    }
+  }
+
+  if (bestHist && bestHistScore >= 65) {
+    return {
+      sourceName: 'Histórico Wikipedia',
+      matchedYear: bestHist.year,
+      matchedCommission: bestHist.commission,
+      matchedArtist: bestHist.artist,
+      matchedMotto: bestHist.motto,
+      artistMatches:
+        params.artist && bestHist.artist ? artistNamesMatch(params.artist, bestHist.artist) : null,
+    };
+  }
+
+  return {
+    sourceName: null,
+    matchedYear: null,
+    matchedCommission: null,
+    matchedArtist: null,
+    matchedMotto: null,
+    artistMatches: null,
+  };
+}
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function findNearbyOfficialFallas(
+  lat: number,
+  lng: number,
+  maxDistanceMeters = 260,
+  limit = 6
+): NearbyCommission[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, censo_id, category, year, commission, artist, motto, section, founding_year, boceto_url, lat, lng
+       FROM official_catalog
+       WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?`
+    )
+    .all(lat - 0.004, lat + 0.004, lng - 0.005, lng + 0.005) as Array<{
+    id: string;
+    censo_id: number;
+    category: FallaCategory;
+    year: number | null;
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    section: string | null;
+    founding_year: number | null;
+    boceto_url: string | null;
+    lat: number;
+    lng: number;
+  }>;
+
+  const matches: NearbyCommission[] = [];
+  for (const row of rows) {
+    const distanceMeters = Math.round(haversineMeters(lat, lng, row.lat, row.lng));
+    if (distanceMeters <= maxDistanceMeters) {
+      matches.push({
+        id: row.id,
+        censoId: row.censo_id,
+        category: row.category,
+        year: row.year,
+        commission: row.commission,
+        artist: row.artist,
+        motto: row.motto,
+        section: row.section,
+        foundingYear: row.founding_year,
+        bocetoUrl: row.boceto_url,
+        lat: row.lat,
+        lng: row.lng,
+        distanceMeters,
+      });
+    }
+  }
+
+  matches.sort((a, b) => a.distanceMeters - b.distanceMeters);
+  return matches.slice(0, limit);
+}
+
+export function searchOfficialCatalog(query: string, limit = 30): OfficialFallaRecord[] {
+  const db = getDb();
+  const q = query.trim();
+
+  const rows = (
+    q.length > 0
+      ? db
+          .prepare(
+            `SELECT id, censo_id, category, year, commission, artist, motto, section, founding_year, boceto_url, lat, lng
+             FROM official_catalog
+             WHERE commission LIKE ? OR artist LIKE ? OR motto LIKE ? OR section LIKE ? OR CAST(censo_id AS TEXT) = ?
+             ORDER BY CASE WHEN category = 'grande' THEN 0 ELSE 1 END, commission ASC
+             LIMIT ?`
+          )
+          .all(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, q, limit)
+      : db
+          .prepare(
+            `SELECT id, censo_id, category, year, commission, artist, motto, section, founding_year, boceto_url, lat, lng
+             FROM official_catalog
+             ORDER BY CASE WHEN section IN ('E', 'IE', '1A') THEN 0 ELSE 1 END, category ASC, commission ASC
+             LIMIT ?`
+          )
+          .all(limit)
+  ) as Array<{
+    id: string;
+    censo_id: number;
+    category: FallaCategory;
+    year: number | null;
+    commission: string;
+    artist: string | null;
+    motto: string | null;
+    section: string | null;
+    founding_year: number | null;
+    boceto_url: string | null;
+    lat: number | null;
+    lng: number | null;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    censoId: r.censo_id,
+    category: r.category,
+    year: r.year,
+    commission: r.commission,
+    artist: r.artist,
+    motto: r.motto,
+    section: r.section,
+    foundingYear: r.founding_year,
+    bocetoUrl: r.boceto_url,
+    lat: r.lat,
+    lng: r.lng,
+  }));
+}
+
+function hammingDistanceHex(a: string, b: string): number {
+  if (!a || !b || a.length !== b.length) return 64;
+  let dist = 0;
+  for (let i = 0; i < a.length; i++) {
+    const xor = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+    if (Number.isNaN(xor)) return 64;
+    dist += ((xor >> 0) & 1) + ((xor >> 1) & 1) + ((xor >> 2) & 1) + ((xor >> 3) & 1);
+  }
+  return dist;
+}
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  if (a.length === 0 || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+export function computeVisualSimilarity(a: VisualSignature, b: VisualSignature): number {
+  const hamming = hammingDistanceHex(a.dHash, b.dHash);
+  const hashSim = Math.max(0, 1 - hamming / 64);
+  const colorSim = Math.max(0, cosineSimilarity(a.colorVec, b.colorVec));
+  return Math.round((hashSim * 0.45 + colorSim * 0.55) * 100);
+}
+
+export function findVisualArchiveMatches(
+  signature: VisualSignature,
+  minSimilarity = 76,
+  limit = 3
+): ArchivedFalla[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, year, artist, commission, motto, category, section, award, neighborhood, notes,
+              thumb_data_url, dhash, color_vec, created_at
+       FROM archived_fallas`
+    )
+    .all() as Array<{
+    id: number;
+    year: number | null;
+    artist: string | null;
+    commission: string;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    award: string | null;
+    neighborhood: string | null;
+    notes: string | null;
+    thumb_data_url: string;
+    dhash: string;
+    color_vec: string;
+    created_at: string;
+  }>;
+
+  const scored: ArchivedFalla[] = [];
+  for (const row of rows) {
+    let colorVec: number[] = [];
+    try {
+      const parsed = JSON.parse(row.color_vec);
+      if (Array.isArray(parsed)) colorVec = parsed;
+    } catch {
+      continue;
+    }
+    const similarity = computeVisualSimilarity(signature, {
+      dHash: row.dhash,
+      colorVec,
+    });
+    if (similarity >= minSimilarity) {
+      scored.push({
+        id: row.id,
+        year: row.year,
+        artist: row.artist,
+        commission: row.commission,
+        motto: row.motto,
+        category: row.category,
+        section: row.section,
+        award: row.award,
+        neighborhood: row.neighborhood,
+        notes: row.notes,
+        thumbDataUrl: row.thumb_data_url,
+        createdAt: row.created_at,
+        similarity,
+      });
+    }
+  }
+
+  scored.sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
+  return scored.slice(0, limit);
+}
+
+export function upsertReferenceImage(input: {
+  id: string;
+  source: ReferenceSource;
+  title: string;
+  year: number | null;
+  commission: string | null;
+  artist: string | null;
+  motto: string | null;
+  category: FallaCategory;
+  section: string | null;
+  pageUrl: string;
+  thumbUrl: string;
+  lat: number | null;
+  lng: number | null;
+  visualSignature: VisualSignature;
+}): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT OR REPLACE INTO reference_images (
+      id, source, title, year, commission, artist, motto, category, section,
+      page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    input.id,
+    input.source,
+    input.title,
+    input.year,
+    input.commission,
+    input.artist,
+    input.motto,
+    input.category,
+    input.section,
+    input.pageUrl,
+    input.thumbUrl,
+    input.lat,
+    input.lng,
+    input.visualSignature.dHash,
+    JSON.stringify(input.visualSignature.colorVec),
+    new Date().toISOString()
+  );
+}
+
+export function getExistingReferenceIds(source?: ReferenceSource): Set<string> {
+  const db = getDb();
+  const rows = (
+    source
+      ? db.prepare('SELECT id FROM reference_images WHERE source = ?').all(source)
+      : db.prepare('SELECT id FROM reference_images').all()
+  ) as Array<{ id: string }>;
+  return new Set(rows.map((r) => r.id));
+}
+
+export function findReferenceImageMatches(
+  signature: VisualSignature,
+  minSimilarity = 78,
+  limit = 5
+): ReferenceImageRecord[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, source, title, year, commission, artist, motto, category, section,
+              page_url, thumb_url, lat, lng, dhash, color_vec
+       FROM reference_images`
+    )
+    .all() as Array<{
+    id: string;
+    source: ReferenceSource;
+    title: string;
+    year: number | null;
+    commission: string | null;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    page_url: string;
+    thumb_url: string;
+    lat: number | null;
+    lng: number | null;
+    dhash: string;
+    color_vec: string;
+  }>;
+
+  const scored: ReferenceImageRecord[] = [];
+  for (const row of rows) {
+    let colorVec: number[] = [];
+    try {
+      const parsed = JSON.parse(row.color_vec);
+      if (Array.isArray(parsed)) colorVec = parsed;
+    } catch {
+      continue;
+    }
+    const similarity = computeVisualSimilarity(signature, {
+      dHash: row.dhash,
+      colorVec,
+    });
+    if (similarity >= minSimilarity) {
+      scored.push({
+        id: row.id,
+        source: row.source,
+        title: row.title,
+        year: row.year,
+        commission: row.commission,
+        artist: row.artist,
+        motto: row.motto,
+        category: row.category,
+        section: row.section,
+        pageUrl: row.page_url,
+        thumbUrl: row.thumb_url,
+        lat: row.lat,
+        lng: row.lng,
+        similarity,
+      });
+    }
+  }
+
+  scored.sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
+  return scored.slice(0, limit);
+}
+
+export function listReferenceImages(query: string, limit = 40): ReferenceImageRecord[] {
+  const db = getDb();
+  const q = query.trim();
+  const rows = (
+    q.length > 0
+      ? db
+          .prepare(
+            `SELECT id, source, title, year, commission, artist, motto, category, section,
+                    page_url, thumb_url, lat, lng
+             FROM reference_images
+             WHERE title LIKE ? OR commission LIKE ? OR artist LIKE ? OR CAST(year AS TEXT) = ?
+             ORDER BY year DESC, title ASC
+             LIMIT ?`
+          )
+          .all(`%${q}%`, `%${q}%`, `%${q}%`, q, limit)
+      : db
+          .prepare(
+            `SELECT id, source, title, year, commission, artist, motto, category, section,
+                    page_url, thumb_url, lat, lng
+             FROM reference_images
+             ORDER BY year DESC, indexed_at DESC
+             LIMIT ?`
+          )
+          .all(limit)
+  ) as Array<{
+    id: string;
+    source: ReferenceSource;
+    title: string;
+    year: number | null;
+    commission: string | null;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    page_url: string;
+    thumb_url: string;
+    lat: number | null;
+    lng: number | null;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    source: r.source,
+    title: r.title,
+    year: r.year,
+    commission: r.commission,
+    artist: r.artist,
+    motto: r.motto,
+    category: r.category,
+    section: r.section,
+    pageUrl: r.page_url,
+    thumbUrl: r.thumb_url,
+    lat: r.lat,
+    lng: r.lng,
+  }));
+}
+
+export function saveArchivedFalla(input: {
+  year: number | null;
+  artist: string | null;
+  commission: string;
+  motto?: string | null;
+  category?: FallaCategory;
+  section?: string | null;
+  award?: string | null;
+  neighborhood?: string | null;
+  notes?: string | null;
+  thumbDataUrl: string;
+  visualSignature: VisualSignature;
+}): ArchivedFalla {
+  const db = getDb();
+  const createdAt = new Date().toISOString();
+  const stmt = db.prepare(`
+    INSERT INTO archived_fallas (
+      year, artist, commission, motto, category, section, award, neighborhood,
+      notes, thumb_data_url, dhash, color_vec, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const info = stmt.run(
+    input.year,
+    input.artist,
+    input.commission.trim(),
+    input.motto ?? null,
+    input.category ?? 'grande',
+    input.section ?? null,
+    input.award ?? null,
+    input.neighborhood ?? null,
+    input.notes ?? null,
+    input.thumbDataUrl,
+    input.visualSignature.dHash,
+    JSON.stringify(input.visualSignature.colorVec),
+    createdAt
+  );
+
+  return {
+    id: Number(info.lastInsertRowid),
+    year: input.year,
+    artist: input.artist,
+    commission: input.commission.trim(),
+    motto: input.motto ?? null,
+    category: input.category ?? 'grande',
+    section: input.section ?? null,
+    award: input.award ?? null,
+    neighborhood: input.neighborhood ?? null,
+    notes: input.notes ?? null,
+    thumbDataUrl: input.thumbDataUrl,
+    createdAt,
+  };
+}
+
+export function listArchivedFallas(limit = 50): ArchivedFalla[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, year, artist, commission, motto, category, section, award, neighborhood, notes,
+              thumb_data_url, created_at
+       FROM archived_fallas
+       ORDER BY id DESC
+       LIMIT ?`
+    )
+    .all(limit) as Array<{
+    id: number;
+    year: number | null;
+    artist: string | null;
+    commission: string;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    award: string | null;
+    neighborhood: string | null;
+    notes: string | null;
+    thumb_data_url: string;
+    created_at: string;
+  }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    year: r.year,
+    artist: r.artist,
+    commission: r.commission,
+    motto: r.motto,
+    category: r.category,
+    section: r.section,
+    award: r.award,
+    neighborhood: r.neighborhood,
+    notes: r.notes,
+    thumbDataUrl: r.thumb_data_url,
+    createdAt: r.created_at,
+  }));
+}
+
+export function deleteArchivedFalla(id: number): boolean {
+  const db = getDb();
+  const info = db.prepare('DELETE FROM archived_fallas WHERE id = ?').run(id);
+  return Number(info.changes) > 0;
+}
+
+
+interface SeedSnapshot {
+  exportedAt: string;
+  officialCatalog: Array<Record<string, unknown>>;
+  historicalFallas: Array<Record<string, unknown>>;
+  referenceImages: Array<Record<string, unknown>>;
+}
+
+/**
+ * Exports the current local SQLite catalogs & visual reference signatures to a compact gzipped file
+ * (`seed/fallaid-seed.json.gz`) so Render free deployments boot already pre-indexed in <1 second.
+ */
+export function exportSeedSnapshot(): {
+  path: string;
+  bytes: number;
+  officialCount: number;
+  historicalCount: number;
+  referenceTotal: number;
+} {
+  const db = getDb();
+  const officialCatalog = db.prepare('SELECT * FROM official_catalog').all() as Array<
+    Record<string, unknown>
+  >;
+  const historicalFallas = db.prepare('SELECT * FROM historical_fallas').all() as Array<
+    Record<string, unknown>
+  >;
+  const referenceImages = db.prepare('SELECT * FROM reference_images').all() as Array<
+    Record<string, unknown>
+  >;
+
+  const payload: SeedSnapshot = {
+    exportedAt: new Date().toISOString(),
+    officialCatalog,
+    historicalFallas,
+    referenceImages,
+  };
+
+  fs.mkdirSync(path.dirname(seedPath), { recursive: true });
+  const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 9 });
+  fs.writeFileSync(seedPath, compressed);
+
+  return {
+    path: seedPath,
+    bytes: compressed.byteLength,
+    officialCount: officialCatalog.length,
+    historicalCount: historicalFallas.length,
+    referenceTotal: referenceImages.length,
+  };
+}
+
+/**
+ * Loads `seed/fallaid-seed.json.gz` automatically on startup if the SQLite database is fresh/empty
+ * (e.g. fresh deploy or wake-up on Render's free tier).
+ */
+export function loadSeedSnapshotIfEmpty(): boolean {
+  if (!fs.existsSync(seedPath)) return false;
+
+  const stats = getDatabaseStats();
+  if (stats.officialCount > 0 && stats.historicalCount > 0 && stats.referenceTotal > 0) {
+    return false;
+  }
+
+  const raw = zlib.gunzipSync(fs.readFileSync(seedPath)).toString('utf8');
+  const snapshot = JSON.parse(raw) as Partial<SeedSnapshot>;
+  const db = getDb();
+
+  db.exec('BEGIN');
+  try {
+    if (stats.officialCount === 0 && Array.isArray(snapshot.officialCatalog)) {
+      const ins = db.prepare(`
+        INSERT OR IGNORE INTO official_catalog (
+          id, censo_id, category, year, commission, artist, motto, section,
+          founding_year, boceto_url, lat, lng, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const r of snapshot.officialCatalog) {
+        ins.run(
+          String(r.id),
+          Number(r.censo_id),
+          String(r.category),
+          r.year == null ? null : Number(r.year),
+          String(r.commission),
+          r.artist == null ? null : String(r.artist),
+          r.motto == null ? null : String(r.motto),
+          r.section == null ? null : String(r.section),
+          r.founding_year == null ? null : Number(r.founding_year),
+          r.boceto_url == null ? null : String(r.boceto_url),
+          r.lat == null ? null : Number(r.lat),
+          r.lng == null ? null : Number(r.lng),
+          String(r.updated_at ?? new Date().toISOString())
+        );
+      }
+      if (snapshot.exportedAt) {
+        db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('last_official_sync', ?)`).run(
+          snapshot.exportedAt
+        );
+      }
+    }
+
+    if (stats.historicalCount === 0 && Array.isArray(snapshot.historicalFallas)) {
+      const ins = db.prepare(`
+        INSERT OR IGNORE INTO historical_fallas (
+          id, year, commission, artist, motto, category, section, award, source_url, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const r of snapshot.historicalFallas) {
+        ins.run(
+          String(r.id),
+          Number(r.year),
+          String(r.commission),
+          r.artist == null ? null : String(r.artist),
+          r.motto == null ? null : String(r.motto),
+          String(r.category ?? 'grande'),
+          r.section == null ? null : String(r.section),
+          r.award == null ? null : String(r.award),
+          String(r.source_url ?? ''),
+          String(r.updated_at ?? new Date().toISOString())
+        );
+      }
+    }
+
+    if (stats.referenceTotal === 0 && Array.isArray(snapshot.referenceImages)) {
+      const ins = db.prepare(`
+        INSERT OR IGNORE INTO reference_images (
+          id, source, title, year, commission, artist, motto, category, section,
+          page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const r of snapshot.referenceImages) {
+        ins.run(
+          String(r.id),
+          String(r.source),
+          String(r.title),
+          r.year == null ? null : Number(r.year),
+          r.commission == null ? null : String(r.commission),
+          r.artist == null ? null : String(r.artist),
+          r.motto == null ? null : String(r.motto),
+          String(r.category ?? 'grande'),
+          r.section == null ? null : String(r.section),
+          String(r.page_url ?? ''),
+          String(r.thumb_url ?? ''),
+          r.lat == null ? null : Number(r.lat),
+          r.lng == null ? null : Number(r.lng),
+          String(r.dhash ?? ''),
+          String(r.color_vec ?? '[]'),
+          String(r.indexed_at ?? new Date().toISOString())
+        );
+      }
+    }
+
+    db.exec('COMMIT');
+    return true;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    console.warn('[FallaID Seed] Error cargando snapshot:', err);
+    return false;
+  }
+}
