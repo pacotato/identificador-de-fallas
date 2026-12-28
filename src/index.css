@@ -2019,3 +2019,21 @@ select {
   color: var(--ink-muted);
   margin-bottom: 8px;
 }
+
+
+/* Improved post-analysis photo controls */
+.upload-panel.dragging-panel {
+  border-color: var(--terracotta);
+  box-shadow: 0 0 0 3px rgba(200, 62, 43, 0.14);
+}
+
+.post-photo-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.center-hint {
+  text-align: center;
+  display: block;
+}

@@ -36,7 +36,9 @@ export function App() {
 
   const [image, setImage] = useState<PreparedImage | null>(null);
   const [userHint, setUserHint] = useState('');
+  const [lastAnalyzedHint, setLastAnalyzedHint] = useState('');
   const [useExifHints, setUseExifHints] = useState(settings.useExifHints);
+  const [lastAnalyzedExif, setLastAnalyzedExif] = useState(settings.useExifHints);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +96,8 @@ export function App() {
     setError(null);
     setActiveExample(null);
     setResult(null);
+    setUserHint('');
+    setLastAnalyzedHint('');
     try {
       const prepared = await prepareImageFile(file);
       setImage(prepared);
@@ -183,6 +187,8 @@ export function App() {
 
       const identified = payload as FallaIdentification;
       setResult(identified);
+      setLastAnalyzedHint(userHint.trim());
+      setLastAnalyzedExif(useExifHints);
 
       const newEntry: HistoryEntry = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -340,6 +346,10 @@ export function App() {
               <UploadZone
                 t={t}
                 image={image}
+                hasResult={Boolean(result)}
+                canReanalyzeWithChanges={
+                  userHint.trim() !== lastAnalyzedHint || useExifHints !== lastAnalyzedExif
+                }
                 userHint={userHint}
                 onUserHintChange={setUserHint}
                 useExifHints={useExifHints}

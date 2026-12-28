@@ -17,6 +17,8 @@ import type { ExampleFalla } from '../data/examples';
 interface UploadZoneProps {
   t: Translations;
   image: PreparedImage | null;
+  hasResult: boolean;
+  canReanalyzeWithChanges: boolean;
   userHint: string;
   onUserHintChange: (value: string) => void;
   useExifHints: boolean;
@@ -32,6 +34,8 @@ interface UploadZoneProps {
 export function UploadZone({
   t,
   image,
+  hasResult,
+  canReanalyzeWithChanges,
   userHint,
   onUserHintChange,
   useExifHints,
@@ -70,6 +74,7 @@ export function UploadZone({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
+    if (isAnalyzing) return;
     const file = e.dataTransfer.files?.[0];
     if (file) {
       onFileSelected(file);
@@ -77,7 +82,15 @@ export function UploadZone({
   };
 
   return (
-    <section className="panel upload-panel">
+    <section
+      className={`panel upload-panel ${isDragging && image ? 'dragging-panel' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isAnalyzing) setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -98,12 +111,6 @@ export function UploadZone({
         <>
           <div
             className={`dropzone ${isDragging ? 'dragging' : ''}`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
             role="button"
             tabIndex={0}
@@ -174,26 +181,6 @@ export function UploadZone({
               <span className="file-pill">
                 {image.fileName} · {image.width}×{image.height}
               </span>
-              <div className="preview-overlay-actions">
-                <button
-                  type="button"
-                  className="mini-btn"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isAnalyzing}
-                >
-                  <RefreshCw size={14} />
-                  {t.changePhoto}
-                </button>
-                <button
-                  type="button"
-                  className="mini-btn danger"
-                  onClick={onClearImage}
-                  disabled={isAnalyzing}
-                >
-                  <Trash2 size={14} />
-                  {t.clearPhoto}
-                </button>
-              </div>
             </div>
           </div>
 
@@ -244,24 +231,81 @@ export function UploadZone({
           </div>
 
           <div className="analyze-bar">
-            <button
-              type="button"
-              className="btn btn-primary btn-lg"
-              onClick={onAnalyze}
-              disabled={isAnalyzing}
-            >
-              {isAnalyzing ? (
-                <>
-                  <Loader2 size={18} className="spin" />
-                  {t.analyzingButton}
-                </>
-              ) : (
-                <>
-                  <Sparkles size={18} />
-                  {t.analyzeButton}
-                </>
-              )}
-            </button>
+            {!hasResult || isAnalyzing ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  onClick={onAnalyze}
+                  disabled={isAnalyzing}
+                >
+                  {isAnalyzing ? (
+                    <>
+                      <Loader2 size={18} className="spin" />
+                      {t.analyzingButton}
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={18} />
+                      {t.analyzeButton}
+                    </>
+                  )}
+                </button>
+                {!isAnalyzing && (
+                  <div className="post-photo-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <RefreshCw size={14} />
+                      {t.changePhoto}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm danger-text"
+                      onClick={onClearImage}
+                    >
+                      <Trash2 size={14} />
+                      {t.clearPhoto}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {canReanalyzeWithChanges && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={onAnalyze}
+                  >
+                    <Sparkles size={16} />
+                    {t.reanalyzeWithNewHint}
+                  </button>
+                )}
+                <div className="post-photo-actions">
+                  <button
+                    type="button"
+                    className={`btn ${canReanalyzeWithChanges ? 'btn-secondary' : 'btn-primary'}`}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload size={16} />
+                    {t.uploadAnotherPhoto}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={onClearImage}
+                  >
+                    <Trash2 size={15} />
+                    {t.clearPhoto}
+                  </button>
+                </div>
+                <span className="paste-hint center-hint">{t.pasteAnotherHint}</span>
+              </>
+            )}
+
             {isAnalyzing && (
               <p className="analyzing-status" aria-live="polite">
                 {t.analyzingSteps[stepIdx]}

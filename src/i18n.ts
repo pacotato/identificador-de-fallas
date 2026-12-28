@@ -22,6 +22,9 @@ export interface Translations {
   takePhoto: string;
   pasteHint: string;
   changePhoto: string;
+  uploadAnotherPhoto: string;
+  reanalyzeWithNewHint: string;
+  pasteAnotherHint: string;
   clearPhoto: string;
   exifDetected: string;
   exifToggleLabel: string;
@@ -123,6 +126,9 @@ const ES: Translations = {
   takePhoto: 'Usar cámara',
   pasteHint: 'También puedes pegar una imagen con Ctrl+V',
   changePhoto: 'Cambiar foto',
+  uploadAnotherPhoto: 'Subir otra foto',
+  reanalyzeWithNewHint: 'Reanalizar con esta pista',
+  pasteAnotherHint: 'También puedes arrastrar o pegar otra foto con Ctrl+V',
   clearPhoto: 'Quitar',
   exifDetected: 'Metadatos EXIF detectados',
   exifToggleLabel: 'Usar fecha y GPS EXIF (cruza con Open Data València)',
@@ -255,6 +261,9 @@ const VA: Translations = {
   takePhoto: 'Usar càmera',
   pasteHint: 'També pots apegar una imatge amb Ctrl+V',
   changePhoto: 'Canviar foto',
+  uploadAnotherPhoto: 'Pujar altra foto',
+  reanalyzeWithNewHint: 'Reanalitzar amb esta pista',
+  pasteAnotherHint: 'També pots arrossegar o apegar altra foto amb Ctrl+V',
   clearPhoto: 'Llevar',
   exifDetected: 'Metadades EXIF detectades',
   exifToggleLabel: 'Usar data i GPS EXIF (creua amb Open Data València)',

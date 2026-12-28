@@ -529,7 +529,7 @@ app.post('/api/identify', async (req, res) => {
       }
       partialArchiveMatches = visualMatches;
 
-      referenceMatches = findReferenceImageMatches(body.visualSignature, 79, 5);
+      referenceMatches = findReferenceImageMatches(body.visualSignature, 86, 4);
       if (
         !body.skipLocalMatch &&
         referenceMatches.length > 0 &&
@@ -668,10 +668,12 @@ app.post('/api/identify', async (req, res) => {
       result.fieldCertainty.commission === 'confirmado';
 
     if (result.isFalla && !allConfirmed) {
+      const hintYearMatch = body.userHint?.match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/);
+      const hintYear = hintYearMatch ? Number(hintYearMatch[1]) : null;
       const keywords = [
+        ...(body.userHint ? [body.userHint] : []),
         ...(result.searchKeywords ?? []),
         ...(result.motto ? [result.motto] : []),
-        ...(body.userHint ? [body.userHint] : []),
       ].filter((k) => k.trim().length >= 3);
 
       if (keywords.length > 0) {
@@ -682,7 +684,7 @@ app.post('/api/identify', async (req, res) => {
                 apiKey: serpApiKey,
                 keywords,
                 category: result.category,
-                yearHint: body.exifHints?.year ?? result.year,
+                yearHint: body.exifHints?.year ?? hintYear ?? result.year,
               })
             : [];
 

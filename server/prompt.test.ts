@@ -41,8 +41,8 @@ test('parseIdentificationResponse parses fenced JSON with grounding sources', ()
     searchGrounded: true,
     matchSource: 'ai_with_lens',
     sources: [
-      { title: 'Fallas.com', url: 'https://www.fallas.com/a' },
-      { title: 'Duplicate', url: 'https://www.fallas.com/a' },
+      { title: 'Exposición - Micer Mascó 2023 · Kromàtica', url: 'https://www.fallas.com/exposicion-2023' },
+      { title: 'Duplicate', url: 'https://www.fallas.com/exposicion-2023' },
     ],
   });
 
@@ -249,19 +249,59 @@ test('filterLinksForIdentifiedFalla keeps only pages talking about the identifie
   assert.ok(filtered.every((m) => m.link.includes('concorde')));
 });
 
-test('computeVisualSimilarity gives 100 for identical signatures and low score for opposite ones', () => {
-  const vecA = Array.from({ length: 192 }, (_, i) => (i % 2 === 0 ? 0.9 : 0.1));
-  const vecB = Array.from({ length: 192 }, (_, i) => (i % 2 === 0 ? 0.1 : 0.9));
+test('computeVisualSimilarity gives 100 for identical and low score (<45) for unrelated outdoor photos', () => {
+  const vecA = Array.from({ length: 192 }, (_, i) => (i < 96 ? 0.85 : 0.45));
+  // Unrelated daylight photo: similar overall brightness/sky-on-top, different dHash!
+  const vecUnrelatedDaylight = Array.from({ length: 192 }, (_, i) => (i < 96 ? 0.82 : 0.48));
 
   const exact = computeVisualSimilarity(
     { dHash: 'abcdef0123456789', colorVec: vecA },
     { dHash: 'abcdef0123456789', colorVec: vecA }
   );
-  const opposite = computeVisualSimilarity(
-    { dHash: '0000000000000000', colorVec: vecA },
-    { dHash: 'ffffffffffffffff', colorVec: vecB }
+  const unrelated = computeVisualSimilarity(
+    { dHash: 'abcdef0123456789', colorVec: vecA },
+    { dHash: '1234567890fedcba', colorVec: vecUnrelatedDaylight }
   );
 
   assert.equal(exact, 100);
-  assert.ok(opposite < 35, `Expected low similarity, got ${opposite}`);
+  assert.ok(unrelated <= 45, `Expected unrelated daylight photos <= 45, got ${unrelated}`);
+});
+
+test('applyHonestyGuardrails filters out unrelated 2026 sources from result.sources', () => {
+  const raw = JSON.stringify({
+    isFalla: true,
+    year: 1981,
+    artist: 'Vicente Luna Cerveró',
+    commission: 'Plaza del Ayuntamiento (Falla Municipal)',
+    motto: 'Concorde... Concordia',
+    category: 'grande',
+    confidence: 'alta',
+    confidenceScore: 95,
+    fieldCertainty: { year: 'confirmado', artist: 'confirmado', commission: 'confirmado' },
+    visualClues: ['Avión Concorde en la Plaza del Ayuntamiento'],
+    searchKeywords: ['Concorde'],
+    summary: 'Falla municipal de 1981.',
+    alternatives: [],
+  });
+
+  const res = parseIdentificationResponse({
+    rawText: raw,
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    matchSource: 'ai_with_lens',
+    sources: [
+      {
+        title: 'Open Data València · Falla Calle X (2026)',
+        url: 'https://mapas.valencia.es/2026_123_bm.jpg',
+      },
+      {
+        title: 'Anexo: Fallas municipales de Valencia 1981 Concorde',
+        url: 'https://es.wikipedia.org/wiki/Anexo:Fallas_municipales_de_Valencia',
+      },
+    ],
+  });
+
+  assert.equal(res.sources.length, 1);
+  assert.match(res.sources[0].title, /1981/);
 });

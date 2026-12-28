@@ -901,15 +901,26 @@ function hammingDistanceHex(a: string, b: string): number {
   return dist;
 }
 
-function cosineSimilarity(a: number[], b: number[]): number {
+function centeredCosineSimilarity(a: number[], b: number[]): number {
   if (a.length === 0 || a.length !== b.length) return 0;
+  let meanA = 0;
+  let meanB = 0;
+  for (let i = 0; i < a.length; i++) {
+    meanA += a[i];
+    meanB += b[i];
+  }
+  meanA /= a.length;
+  meanB /= b.length;
+
   let dot = 0;
   let normA = 0;
   let normB = 0;
   for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
+    const da = a[i] - meanA;
+    const db = b[i] - meanB;
+    dot += da * db;
+    normA += da * da;
+    normB += db * db;
   }
   if (normA === 0 || normB === 0) return 0;
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
@@ -918,8 +929,15 @@ function cosineSimilarity(a: number[], b: number[]): number {
 export function computeVisualSimilarity(a: VisualSignature, b: VisualSignature): number {
   const hamming = hammingDistanceHex(a.dHash, b.dHash);
   const hashSim = Math.max(0, 1 - hamming / 64);
-  const colorSim = Math.max(0, cosineSimilarity(a.colorVec, b.colorVec));
-  return Math.round((hashSim * 0.45 + colorSim * 0.55) * 100);
+  const colorCorr = Math.max(0, centeredCosineSimilarity(a.colorVec, b.colorVec));
+
+  // Strict perceptual gate: two genuinely matching frames have dHash Hamming distance <= 14.
+  // Unrelated outdoor photos (blue sky + warm monument) have Hamming ~24-38 and must NOT score high.
+  if (hamming > 14) {
+    return Math.round(Math.min(45, (hashSim * 0.6 + colorCorr * 0.4) * 55));
+  }
+
+  return Math.round((hashSim * 0.55 + colorCorr * 0.45) * 100);
 }
 
 export function findVisualArchiveMatches(
@@ -1041,8 +1059,8 @@ export function getExistingReferenceIds(source?: ReferenceSource): Set<string> {
 
 export function findReferenceImageMatches(
   signature: VisualSignature,
-  minSimilarity = 78,
-  limit = 5
+  minSimilarity = 86,
+  limit = 4
 ): ReferenceImageRecord[] {
   const db = getDb();
   const rows = db

@@ -600,18 +600,18 @@ export function applyHonestyGuardrails(
     result.lensMatches = relevantLens.length > 0 ? relevantLens : undefined;
   }
 
-  // Deduplicate sources against already-shown lensMatches and avoid bare homepages
+  // Apply the exact same strict relevance filter to `sources` so unrelated fallas/years never appear
   if (result.sources.length > 0) {
     const lensUrls = new Set((result.lensMatches ?? []).map((m) => m.link));
-    result.sources = result.sources.filter((src) => {
-      if (lensUrls.has(src.url)) return false;
-      try {
-        const u = new URL(src.url);
-        return !(u.pathname === '/' && !u.search);
-      } catch {
-        return false;
-      }
-    });
+    const asMatches: LensMatch[] = result.sources
+      .filter((src) => !lensUrls.has(src.url))
+      .map((src) => ({
+        title: src.title,
+        link: src.url,
+        isSpecialistSource: false,
+      }));
+    const relevantSources = filterLinksForIdentifiedFalla(asMatches, result);
+    result.sources = relevantSources.map((m) => ({ title: m.title, url: m.link }));
   }
 
   return result;

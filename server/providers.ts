@@ -276,20 +276,15 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
         uniqueMergedLens.push(item);
       }
 
-      const mergedSources: GroundingSource[] = [
-        ...result.sources,
-        ...(params.catalogKeywordHits ?? [])
-          .filter((h) => Boolean(h.url))
-          .map((h) => ({ title: `${h.source} · ${h.commission} (${h.year ?? ''})`, url: h.url! })),
-      ];
-
+      // Do NOT blindly dump all searched catalogKeywordHits into result.sources —
+      // only real grounding sources go here, and prompt.ts strictly filters them to the identified falla.
       return parseIdentificationResponse({
         rawText: result.rawText,
         language: params.language,
         providerUsed: 'gemini',
         modelUsed: result.modelUsed,
         searchGrounded: result.grounded,
-        sources: mergedSources,
+        sources: result.sources,
         matchSource: resolveMatchSource(params),
         lensMatches: uniqueMergedLens,
         referenceMatches: params.referenceMatches,
