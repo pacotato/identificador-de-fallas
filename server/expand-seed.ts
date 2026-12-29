@@ -1,8 +1,11 @@
 import 'dotenv/config';
 import { exportSeedSnapshot, getDatabaseStats, loadSeedSnapshotIfEmpty } from './db.js';
 import {
+  indexCendraDigitalFallas,
   indexFlickrFallas,
   indexFlickrWithApiKey,
+  indexOpenverseFlickrFallas,
+  indexWikimediaCommonsDeepSearch,
   indexWikimediaCommonsFallas,
   syncWikipediaHistoricalCatalog,
 } from './catalog-indexer.js';
@@ -11,18 +14,43 @@ async function main() {
   loadSeedSnapshotIfEmpty();
   console.log('Initial stats:', getDatabaseStats());
 
-  console.log('Syncing expanded Wikipedia historical catalog (ES + CA Enginy i Gràcia)...');
-  try {
-    const hist = await syncWikipediaHistoricalCatalog();
-    console.log(`Historical synced: ${hist.imported} records`);
-  } catch (err) {
-    console.warn('Historical sync skipped:', err instanceof Error ? err.message : String(err));
+  if (process.env.SKIP_HIST !== '1') {
+    console.log('Syncing expanded historical catalog (Wikipedia + Open Data 2017–2025)...');
+    try {
+      const hist = await syncWikipediaHistoricalCatalog();
+      console.log(`Historical synced: ${hist.imported} records`);
+    } catch (err) {
+      console.warn('Historical sync skipped:', err instanceof Error ? err.message : String(err));
+    }
   }
 
-  const wmLimit = Number(process.env.WM_LIMIT) || 1200;
-  console.log(`Indexing Wikimedia Commons (up to +${wmLimit} more photos)...`);
-  const wm = await indexWikimediaCommonsFallas(wmLimit);
-  console.log(`Wikimedia done: +${wm.added} added (${wm.processed} processed)`);
+  const wmLimit = Number(process.env.WM_LIMIT ?? 0);
+  if (wmLimit > 0) {
+    console.log(`Indexing Wikimedia Commons categories (up to +${wmLimit})...`);
+    const wm = await indexWikimediaCommonsFallas(wmLimit);
+    console.log(`Wikimedia categories done: +${wm.added} added (${wm.processed} processed)`);
+  }
+
+  const wmDeepLimit = Number(process.env.WM_DEEP_LIMIT ?? 1200);
+  if (wmDeepLimit > 0) {
+    console.log(`Indexing Wikimedia Commons deep file search (up to +${wmDeepLimit})...`);
+    const wmDeep = await indexWikimediaCommonsDeepSearch(wmDeepLimit);
+    console.log(`Wikimedia deep done: +${wmDeep.added} added (${wmDeep.processed} processed)`);
+  }
+
+  const ovLimit = Number(process.env.OV_LIMIT ?? 1200);
+  if (ovLimit > 0) {
+    console.log(`Indexing Openverse CC Flickr archive (up to +${ovLimit})...`);
+    const ov = await indexOpenverseFlickrFallas(ovLimit);
+    console.log(`Openverse Flickr done: +${ov.added} added (${ov.processed} processed)`);
+  }
+
+  const cendraLimit = Number(process.env.CENDRA_LIMIT ?? 1500);
+  if (cendraLimit > 0) {
+    console.log(`Indexing Cendra Digital photos & bocetos (up to +${cendraLimit})...`);
+    const cd = await indexCendraDigitalFallas(cendraLimit);
+    console.log(`Cendra Digital done: +${cd.added} added (${cd.processed} processed)`);
+  }
 
   const flickrKey = process.env.FLICKR_API_KEY?.trim();
   if (flickrKey) {
@@ -30,7 +58,7 @@ async function main() {
     console.log(`Indexing Flickr via official API key (up to +${flLimit} geo-tagged photos)...`);
     const fl = await indexFlickrWithApiKey(flickrKey, flLimit);
     console.log(`Flickr API done: +${fl.added} added (${fl.processed} processed)`);
-  } else {
+  } else if (process.env.SKIP_FLICKR_FEED !== '1') {
     console.log('Indexing Flickr public feeds...');
     const fl = await indexFlickrFallas(200);
     console.log(`Flickr public done: +${fl.added} added (${fl.processed} processed)`);

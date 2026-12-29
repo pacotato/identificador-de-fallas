@@ -1471,7 +1471,11 @@ export function listReferenceImages(
 ): ReferenceImageRecord[] {
   const db = getDb();
   const q = query.trim();
-  const hasSource = source === 'wikimedia' || source === 'flickr' || source === 'valencia_boceto';
+  const hasSource =
+    source === 'wikimedia' ||
+    source === 'flickr' ||
+    source === 'valencia_boceto' ||
+    source === 'cendra';
 
   type RefRow = {
     id: string;
@@ -1747,7 +1751,9 @@ export function findReferenceGalleryByMetadata(
     if (isMuni && /ayuntamiento|ajuntament|municipal/.test(hay)) score += 4;
     if (score >= 3) {
       seen.add(r.thumb_url);
-      const photoBonus = r.source === 'valencia_boceto' ? 0 : 2;
+      const isSketchRef =
+        r.source === 'valencia_boceto' || /\bbocet|esb[oó]s/i.test(`${r.title} ${r.thumb_url}`);
+      const photoBonus = isSketchRef ? 0 : 2;
       scored.push({
         score: score + photoBonus,
         imageUrl: r.thumb_url,

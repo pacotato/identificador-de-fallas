@@ -3,7 +3,7 @@ export type Language = 'es' | 'va' | 'en' | 'fr' | 'de' | 'it';
 export type FallaCategory = 'grande' | 'infantil' | 'desconocido';
 export type ConfidenceLevel = 'alta' | 'media' | 'baja';
 export type FieldCertainty = 'confirmado' | 'probable' | 'desconocido';
-export type ReferenceSource = 'wikimedia' | 'valencia_boceto' | 'flickr';
+export type ReferenceSource = 'wikimedia' | 'valencia_boceto' | 'flickr' | 'cendra';
 
 export type MatchSource =
   | 'local_archive'

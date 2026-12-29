@@ -286,7 +286,9 @@ function buildReferenceCatalogIdentification(
       ? 'Open Data València'
       : match.source === 'flickr'
         ? 'Flickr'
-        : 'Wikimedia Commons';
+        : match.source === 'cendra'
+          ? 'Cendra Digital'
+          : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -326,7 +328,9 @@ function buildReferenceCatalogIdentification(
           ? 'Open Data València'
           : m.source === 'flickr'
             ? 'Flickr'
-            : 'Wikimedia Commons',
+            : m.source === 'cendra'
+              ? 'Cendra Digital'
+              : 'Wikimedia Commons',
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
@@ -863,7 +867,10 @@ app.get('/api/database/references', (req, res) => {
   const lang = parseRequestLanguage(req.query.lang);
   const rawSource = typeof req.query.source === 'string' ? req.query.source : '';
   const source =
-    rawSource === 'wikimedia' || rawSource === 'flickr' || rawSource === 'valencia_boceto'
+    rawSource === 'wikimedia' ||
+    rawSource === 'flickr' ||
+    rawSource === 'valencia_boceto' ||
+    rawSource === 'cendra'
       ? rawSource
       : undefined;
   const records = listReferenceImages(q, limit, source).map((rec) => ({

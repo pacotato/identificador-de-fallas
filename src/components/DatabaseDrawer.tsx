@@ -175,58 +175,63 @@ export function DatabaseDrawer({
             <>
               {references.length > 0 && (
                 <ul className="history-list">
-                  {references.map((ref) => (
-                    <li key={ref.id} className="history-item">
-                      <div className="history-item-main static-row">
-                        <a
-                          href={ref.pageUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="history-thumb-link"
-                          title={ref.source === 'valencia_boceto' ? t.dbViewSketch : t.dbViewSource}
-                        >
-                          <img
-                            src={ref.thumbUrl}
-                            alt={ref.commission ?? ref.title}
-                            className="history-thumb"
-                            loading="lazy"
-                          />
-                        </a>
-                        <div className="history-meta">
-                          <div className="history-top-row">
-                            <span className="history-year">{ref.year ?? '—'}</span>
-                            {ref.source === 'valencia_boceto' && (
-                              <span className="mini-tag sketch">{t.sketchTag}</span>
-                            )}
-                            {ref.category !== 'desconocido' && (
-                              <span className="mini-tag accent">
-                                {t.categoryNames[ref.category]}
-                              </span>
-                            )}
-                          </div>
-                          <strong className="history-commission">
-                            {ref.commission ?? ref.title}
-                          </strong>
-                          <span className="history-artist">
-                            {ref.artist
-                              ? ref.motto
-                                ? `${ref.artist} · «${ref.motto}»`
-                                : ref.artist
-                              : ref.title}
-                          </span>
+                  {references.map((ref) => {
+                    const isSketch =
+                      ref.source === 'valencia_boceto' ||
+                      /\bbocet|esb[oó]s/i.test(`${ref.title} ${ref.thumbUrl}`);
+                    return (
+                      <li key={ref.id} className="history-item">
+                        <div className="history-item-main static-row">
                           <a
                             href={ref.pageUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="boceto-link"
+                            className="history-thumb-link"
+                            title={isSketch ? t.dbViewSketch : t.dbViewSource}
                           >
-                            {ref.source === 'valencia_boceto' ? t.dbViewSketch : t.dbViewSource}{' '}
-                            <ExternalLink size={11} />
+                            <img
+                              src={ref.thumbUrl}
+                              alt={ref.commission ?? ref.title}
+                              className="history-thumb"
+                              loading="lazy"
+                            />
                           </a>
+                          <div className="history-meta">
+                            <div className="history-top-row">
+                              <span className="history-year">{ref.year ?? '—'}</span>
+                              {isSketch && (
+                                <span className="mini-tag sketch">{t.sketchTag}</span>
+                              )}
+                              {ref.category !== 'desconocido' && (
+                                <span className="mini-tag accent">
+                                  {t.categoryNames[ref.category]}
+                                </span>
+                              )}
+                            </div>
+                            <strong className="history-commission">
+                              {ref.commission ?? ref.title}
+                            </strong>
+                            <span className="history-artist">
+                              {ref.artist
+                                ? ref.motto
+                                  ? `${ref.artist} · «${ref.motto}»`
+                                  : ref.artist
+                                : ref.title}
+                            </span>
+                            <a
+                              href={ref.pageUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="boceto-link"
+                            >
+                              {isSketch ? t.dbViewSketch : t.dbViewSource}{' '}
+                              <ExternalLink size={11} />
+                            </a>
+                          </div>
                         </div>
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
 

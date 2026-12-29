@@ -1344,3 +1344,668 @@ export async function syncWikipediaHistoricalCatalog(): Promise<{
   const stats = replaceHistoricalFallas(records);
   return { stats, imported: records.length };
 }
+
+/**
+ * 100% Free Creative Commons Flickr archive via Openverse API (no Flickr Pro key required!).
+ * Searches historical València Fallas monument photos across years and famous commissions.
+ */
+export async function indexOpenverseFlickrFallas(maxNewImages = 1200): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('flickr');
+  const clampedLimit = Math.max(20, Math.min(3000, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'flickr',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Consultando archivo Creative Commons de Flickr en Openverse…',
+  };
+
+  try {
+    interface OpenverseImage {
+      id?: string;
+      title?: string;
+      url?: string;
+      thumbnail?: string;
+      foreign_landing_url?: string;
+      tags?: Array<{ name?: string }>;
+    }
+
+    const queries = [
+      'fallas valencia',
+      'falles valencia',
+      'falla valencia',
+      'ninot valencia',
+      'fallas valencia 2025',
+      'fallas valencia 2024',
+      'fallas valencia 2023',
+      'fallas valencia 2022',
+      'fallas valencia 2021',
+      'fallas valencia 2019',
+      'fallas valencia 2018',
+      'fallas valencia 2017',
+      'fallas valencia 2016',
+      'fallas valencia 2015',
+      'fallas valencia 2014',
+      'fallas valencia 2013',
+      'fallas valencia 2012',
+      'fallas valencia 2011',
+      'fallas valencia 2010',
+      'fallas valencia 2009',
+      'fallas valencia 2008',
+      'falla ayuntamiento valencia',
+      'falla convento jerusalen',
+      'falla na jordana',
+      'falla plaza pilar valencia',
+      'falla nou campanar',
+      'falla cuba literato azorin',
+      'falla sueca literato azorin',
+      'falla ruzafa valencia',
+      'falla infantil valencia',
+    ];
+
+    interface OvCandidate {
+      id: string;
+      title: string;
+      year: number | null;
+      commission: string | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: OvCandidate[] = [];
+    const seenIds = new Set<string>(existingIds);
+
+    for (const q of queries) {
+      if (candidates.length >= clampedLimit) break;
+      const queryYear = extractYearFromText(q);
+
+      for (let page = 1; page <= 5; page++) {
+        if (candidates.length >= clampedLimit) break;
+        const apiUrl = new URL('https://api.openverse.org/v1/images/');
+        apiUrl.searchParams.set('q', q);
+        apiUrl.searchParams.set('source', 'flickr');
+        apiUrl.searchParams.set('page_size', '20');
+        apiUrl.searchParams.set('page', String(page));
+
+        try {
+          const res = await fetch(apiUrl.toString(), {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (res.status === 429) {
+            await new Promise((r) => setTimeout(r, 3000));
+            break;
+          }
+          if (!res.ok) break;
+          const json = (await res.json()) as { results?: OpenverseImage[]; page_count?: number };
+          const items = json.results ?? [];
+          if (items.length === 0) break;
+
+          for (const item of items) {
+            if (candidates.length >= clampedLimit) break;
+            const landing = item.foreign_landing_url?.trim() || '';
+            const rawImgUrl = item.url?.trim() || '';
+            if (!landing || !rawImgUrl) continue;
+
+            // Extract stable Flickr photo ID so we never duplicate existing Flickr photos
+            const flickrIdMatch = landing.match(/\/photos\/[^/]+\/(\d+)/);
+            const id = flickrIdMatch?.[1]
+              ? `flickr-${flickrIdMatch[1]}`
+              : `flickr-ov-${item.id ?? rawImgUrl}`;
+            if (seenIds.has(id)) continue;
+
+            const title = (item.title ?? '').replace(/\s+/g, ' ').trim();
+            const tagsStr = (item.tags ?? []).map((t) => t.name ?? '').join(' ');
+            const combined = `${title} ${tagsStr}`;
+
+            // Strict València Fallas monument filter (skip portraits, fireworks, unrelated cities)
+            if (SKIP_TITLE_PATTERNS.some((re) => re.test(combined))) continue;
+            if (/\bfogueres\b|\bhogueras\b|\balicante\b|\belda\b|\bbenidorm\b/i.test(combined)) {
+              continue;
+            }
+            if (!/\bfall[ae]s?\b|\bninot\b|\bval[èe]ncia\b/i.test(combined)) continue;
+
+            // Prefer fast medium-size Flickr static CDN thumbnail (`_n.jpg` / `_m.jpg`)
+            const thumbUrl = rawImgUrl.replace(/_[bckoh]\.(jpg|jpeg)$/i, '_n.$1');
+            const year = extractYearFromText(title) ?? extractYearFromText(tagsStr) ?? queryYear;
+            const commission = inferCommissionFromTitle(title, tagsStr, null, null, null);
+
+            seenIds.add(id);
+            candidates.push({
+              id,
+              title: title || `Falla de València${year ? ` ${year}` : ''}`,
+              year,
+              commission,
+              category: detectCategoryFromText(combined),
+              pageUrl: landing,
+              thumbUrl,
+            });
+          }
+
+          if (page >= (json.page_count ?? 1)) break;
+          await new Promise((r) => setTimeout(r, 200));
+        } catch {
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    progress.total = candidates.length;
+    progress.lastMessage = `Calculando firmas visuales de ${candidates.length} fotos CC de Flickr (Openverse)…`;
+
+    await runWithConcurrency(
+      candidates,
+      5,
+      async (item) => {
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        progress.processed += 1;
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'flickr',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: null,
+            motto: null,
+            category: item.category,
+            section: null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // Skip undecodable image
+        }
+      },
+      70
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Openverse Flickr indexado: +${progress.added} fotos nuevas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+/**
+ * Deep Wikimedia Commons File-namespace search (`srnamespace=6`) to capture thousands of
+ * real Fallas monument photos uploaded outside the `Falles_de_València_by_year` category tree.
+ */
+export async function indexWikimediaCommonsDeepSearch(maxNewImages = 1500): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('wikimedia');
+  const clampedLimit = Math.max(20, Math.min(3500, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'wikimedia',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Buscando fotos adicionales de Fallas en todo Wikimedia Commons…',
+  };
+
+  try {
+    const queries = [
+      'Falla Valencia',
+      'Fallas Valencia',
+      'Falles València',
+      'Falla infantil Valencia',
+      'Ninot indultat',
+      'Falla Plaza del Ayuntamiento',
+      'Falla Convento Jerusalén',
+      'Falla Na Jordana',
+      'Falla Plaza del Pilar',
+      'Falla Nou Campanar',
+      'Falla Cuba Literato Azorín',
+      'Falla Sueca Literato Azorín',
+      'Falla Almirante Cadarso',
+      'Falla Exposición Micer Mascó',
+      'Falla Reino de Valencia',
+      'Falla Antiga de Campanar',
+      'Falla Mercat Central',
+    ];
+
+    interface WmDeepCandidate {
+      id: string;
+      title: string;
+      year: number | null;
+      commission: string | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+      lat: number | null;
+      lng: number | null;
+    }
+
+    const candidates: WmDeepCandidate[] = [];
+    const seenIds = new Set<string>(existingIds);
+
+    for (const q of queries) {
+      if (candidates.length >= clampedLimit) break;
+
+      let sroffset = 0;
+      for (let pageIdx = 0; pageIdx < 6; pageIdx++) {
+        if (candidates.length >= clampedLimit) break;
+
+        const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
+        apiUrl.searchParams.set('action', 'query');
+        apiUrl.searchParams.set('generator', 'search');
+        apiUrl.searchParams.set('gsrsearch', q);
+        apiUrl.searchParams.set('gsrnamespace', '6');
+        apiUrl.searchParams.set('gsrlimit', '50');
+        apiUrl.searchParams.set('gsroffset', String(sroffset));
+        apiUrl.searchParams.set('prop', 'imageinfo');
+        apiUrl.searchParams.set('iiprop', 'url|mime|extmetadata');
+        apiUrl.searchParams.set('iiurlwidth', '256');
+        apiUrl.searchParams.set('format', 'json');
+
+        let pages: WikimediaPage[] = [];
+        let nextOffset: number | undefined;
+        try {
+          const res = await fetch(apiUrl.toString(), {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (res.status === 429) {
+            await new Promise((r) => setTimeout(r, 2500));
+            break;
+          }
+          if (!res.ok) break;
+          const data = (await res.json()) as {
+            continue?: { gsroffset?: number };
+            query?: { pages?: Record<string, WikimediaPage> };
+          };
+          pages = Object.values(data.query?.pages ?? {});
+          nextOffset = data.continue?.gsroffset;
+        } catch {
+          break;
+        }
+
+        for (const page of pages) {
+          if (candidates.length >= clampedLimit) break;
+          const title = page.title?.trim();
+          const ii = page.imageinfo?.[0];
+          if (!title || !ii?.thumburl || !ii?.descriptionurl) continue;
+          if (!ii.mime || !/^image\/(jpeg|png|webp)$/i.test(ii.mime)) continue;
+
+          const id = `wm-${page.pageid ?? title}`;
+          if (seenIds.has(id)) continue;
+
+          const desc = stripHtml(ii.extmetadata?.ImageDescription?.value);
+          const combined = `${title} ${desc}`;
+          if (SKIP_TITLE_PATTERNS.some((re) => re.test(combined))) continue;
+          if (/\bfogueres\b|\bhogueras\b|\balicante\b|\balacant\b|\bcaracas\b|\bvenezuela\b/i.test(combined)) {
+            continue;
+          }
+          // Must actually reference a falla or ninot (not random Valencia buildings!)
+          if (!/\bfall[ae]s?\b|\bninot\b/i.test(combined)) continue;
+
+          const rawLat = Number(ii.extmetadata?.GPSLatitude?.value);
+          const rawLng = Number(ii.extmetadata?.GPSLongitude?.value);
+          const lat = Number.isFinite(rawLat) && rawLat > 38 && rawLat < 41 ? rawLat : null;
+          const lng = Number.isFinite(rawLng) && rawLng > -2 && rawLng < 1 ? rawLng : null;
+
+          const dateYear = extractYearFromText(ii.extmetadata?.DateTimeOriginal?.value ?? '');
+          const year = extractYearFromText(title) ?? dateYear;
+          const commission = inferCommissionFromTitle(title, desc, null, lat, lng);
+          const cleanTitle = title.replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '');
+
+          seenIds.add(id);
+          candidates.push({
+            id,
+            title: cleanTitle,
+            year,
+            commission,
+            category: detectCategoryFromText(combined),
+            pageUrl: ii.descriptionurl,
+            thumbUrl: ii.thumburl,
+            lat,
+            lng,
+          });
+        }
+
+        if (typeof nextOffset !== 'number') break;
+        sroffset = nextOffset;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+
+    progress.total = candidates.length;
+    progress.lastMessage = `Calculando firmas visuales de ${candidates.length} fotos adicionales de Wikimedia Commons…`;
+
+    await runWithConcurrency(
+      candidates,
+      4,
+      async (item) => {
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        progress.processed += 1;
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'wikimedia',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: null,
+            motto: null,
+            category: item.category,
+            section: null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: item.lat,
+            lng: item.lng,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // Skip undecodable thumbnails
+        }
+      },
+      140
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Wikimedia búsqueda profunda: +${progress.added} fotos nuevas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+function decodeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&#8211;/g, '–')
+    .replace(/&#8212;/g, '—')
+    .replace(/&#8216;|&#8217;/g, "'")
+    .replace(/&#8220;|&#8221;/g, '"')
+    .replace(/&laquo;|&raquo;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseCendraPostMetadata(title: string, postDate: string): {
+  commission: string | null;
+  artist: string | null;
+  year: number | null;
+  category: FallaCategory;
+} {
+  const year = extractYearFromText(title) ?? extractYearFromText(postDate);
+  const category = detectCategoryFromText(title);
+
+  let commission: string | null = null;
+  let artist: string | null = null;
+
+  // Common Cendra pattern: "La Falla X presenta los bocetos de Y para 2027"
+  const m1 = title.match(
+    /(?:la\s+)?falla\s+(?:infantil\s+)?([^:,–—]+?)\s+(?:presenta|muestra|desvela|enseña|planta|apuesta|confía|renueva|ficha)\b/i
+  );
+  if (m1?.[1] && m1[1].trim().length >= 4) {
+    commission = m1[1].trim();
+  }
+
+  // Pattern: "Boceto Falla X 2023 (Artista)" or "Falla X 2018 - Artista"
+  if (!commission) {
+    const m2 = title.match(
+      /(?:bocetos?\s+(?:de\s+)?(?:la\s+)?)?falla\s+(?:infantil\s+)?([A-ZÁÉÍÓÚÀÈÌÒÙÑ][^.,:;(|]{3,60})/i
+    );
+    if (m2?.[1]) {
+      commission = m2[1]
+        .replace(/\b(20\d{2}|19\d{2}|para\s+20\d{2}|en\s+20\d{2}|de\s+val[èe]ncia)\b/gi, '')
+        .replace(/\s+[-–—]\s*$/, '')
+        .trim();
+      if (commission.length < 4) commission = null;
+    }
+  }
+
+  // Extract artist from "bocetos de <Artist> para 20XX" or "de <Artist> para la Falla"
+  const a1 = title.match(
+    /(?:bocetos?|falla|monumento|proyecto)\s+(?:infantil\s+)?de\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚáéíóúñÑçÇ\s.&'-]{3,55}?)(?:\s+(?:para|en|y\s+la|en\s+la|,|\(|20\d{2})|$)/
+  );
+  if (a1?.[1]) {
+    const cand = a1[1].trim();
+    if (!/^(?:la\s+falla|las\s+fallas|val[èe]ncia|secci[oó]n|especial|20\d{2})/i.test(cand)) {
+      artist = cand;
+    }
+  }
+
+  return { commission, artist, year, category };
+}
+
+function extractBestCendraImageUrl(contentHtml: string): string | null {
+  if (!contentHtml) return null;
+  const matches = contentHtml.match(/https?:\/\/(?:www\.)?cendradigital\.com\/wp-content\/uploads\/[^"'\s<>]+\.(?:jpe?g|png|webp)/gi);
+  if (!matches || matches.length === 0) return null;
+
+  const filtered = matches.filter(
+    (u) => !/logo|banner|avatar|icon|cartel-generico|whatsapp|facebook|twitter|instagram/i.test(u)
+  );
+  if (filtered.length === 0) return null;
+
+  // Prefer a fast medium thumbnail (-300x... or -575x...) or fall back to original
+  const medium = filtered.find((u) => /-\d{3}x\d{2,3}\.(?:jpe?g|png|webp)$/i.test(u));
+  return medium ?? filtered[0];
+}
+
+const OTHER_TOWN_SKIP_REGEX =
+  /\bfoguer[ae]s?\b|\bhoguer[ae]s?\b|\balicante\b|\balacant\b|\belda\b|\btorrent\b|\bgandia\b|\balzira\b|\bd[eé]nia\b|\bx[aà]tiva\b|\bburriana\b|\bsagunt|\bcarcaixent\b|\bcullera\b|\bbenicarl[oó]\b|\bpaterna\b|\bmislata\b|\baldaia\b|\bmanises\b|\bpicassent\b|\bcatarroja\b|\bpaiporta\b|\bsilla\b|\bb[eé]tera\b|\bll[ií]ria\b|\balgemes[ií]\b|\bontinyent\b|\bsan vicente del raspeig\b|\btorrevieja\b/i;
+
+/**
+ * Indexes real València Plantà photos and official bocetos from Cendra Digital's public WordPress REST API.
+ * Uses lightweight `_fields=id,date,link,title,content` (no heavy `_embed` SQL join) and strictly skips
+ * Fogueres (Alicante), other towns, and non-monument news posts.
+ */
+export async function indexCendraDigitalFallas(maxNewImages = 2500): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('cendra');
+  const clampedLimit = Math.max(20, Math.min(4000, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'cendra',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Consultando archivo público de fotos y bocetos de Cendra Digital…',
+  };
+
+  try {
+    // Prioritize real Plantà / Fotos Fallas categories first, then Bocetos (2012–2027) & recent València posts!
+    const categoryTargets: Array<{ id: number; label: string; maxPages: number; requireFallaWord?: boolean }> = [
+      { id: 186, label: 'Fotos', maxPages: 8 },
+      { id: 269, label: 'Fotos 2', maxPages: 7 },
+      { id: 305, label: 'Fotos 2018', maxPages: 4 },
+      { id: 295, label: 'Fotos 2017', maxPages: 4 },
+      { id: 267, label: 'Fotos 2015', maxPages: 5 },
+      { id: 262, label: 'Fotos 2014', maxPages: 4 },
+      { id: 247, label: 'Fotos 2013', maxPages: 4 },
+      { id: 207, label: 'Fotos Fallas', maxPages: 3 },
+      { id: 206, label: 'Plantà 2011', maxPages: 3 },
+      { id: 229, label: 'Plantà 2012', maxPages: 3 },
+      { id: 245, label: 'Plantà 2013', maxPages: 3 },
+      { id: 261, label: 'Plantà 2014', maxPages: 3 },
+      // Recent 2024–2027 posts (bocetos + plantà) in Actualidad
+      { id: 1, label: 'Actualidad reciente', maxPages: 18, requireFallaWord: true },
+      // Bocetos from years missing in Open Data (2025, 2023, 2018, 2015, 2014, 2013, 2012)
+      { id: 332, label: 'Bocetos 2025', maxPages: 3 },
+      { id: 330, label: 'Bocetos 2023', maxPages: 10 },
+      { id: 303, label: 'Bocetos 2018', maxPages: 12 },
+      { id: 294, label: 'Bocetos', maxPages: 10 },
+      { id: 264, label: 'Bocetos 2015', maxPages: 10 },
+      { id: 251, label: 'Bocetos 2014', maxPages: 8 },
+      { id: 233, label: 'Bocetos 2013', maxPages: 8 },
+      { id: 210, label: 'Bocetos 2012', maxPages: 8 },
+      { id: 179, label: 'Bocetos Fallas', maxPages: 8 },
+    ];
+
+    interface CendraPost {
+      id?: number;
+      date?: string;
+      link?: string;
+      title?: { rendered?: string };
+      content?: { rendered?: string };
+    }
+
+    interface CendraCandidate {
+      id: string;
+      title: string;
+      year: number | null;
+      commission: string | null;
+      artist: string | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: CendraCandidate[] = [];
+    const seenIds = new Set<string>(existingIds);
+
+    for (const cat of categoryTargets) {
+      if (candidates.length >= clampedLimit) break;
+
+      for (let page = 1; page <= cat.maxPages; page++) {
+        if (candidates.length >= clampedLimit) break;
+
+        const apiUrl = new URL('https://www.cendradigital.com/wp-json/wp/v2/posts');
+        apiUrl.searchParams.set('categories', String(cat.id));
+        apiUrl.searchParams.set('per_page', '25');
+        apiUrl.searchParams.set('page', String(page));
+        apiUrl.searchParams.set('_fields', 'id,date,link,title,content');
+
+        try {
+          const res = await fetch(apiUrl.toString(), {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!res.ok) break;
+          const posts = (await res.json()) as CendraPost[];
+          if (!Array.isArray(posts) || posts.length === 0) break;
+
+          for (const post of posts) {
+            if (candidates.length >= clampedLimit) break;
+            if (!post.id || !post.link) continue;
+
+            const id = `cendra-${post.id}`;
+            if (seenIds.has(id)) continue;
+
+            const title = decodeHtmlEntities(post.title?.rendered ?? '');
+            if (!title) continue;
+
+            if (OTHER_TOWN_SKIP_REGEX.test(title)) continue;
+            if (SKIP_TITLE_PATTERNS.some((re) => re.test(title))) continue;
+            if (/\bfichaje|\brenueva|\brenovaci[oó]n|\bcontrataci[oó]n|\bpresidente\b|\bfallera mayor\b|\bexaltaci[oó]n\b|\bnombramiento\b|\bpremio\s+de\s+teatro\b|\bloto\b|\bloter[ií]a\b|\bpodcast\b|\bentrevista\b/i.test(title)) {
+              continue;
+            }
+            if (cat.requireFallaWord && !/\bfalla\b|\bboceto\b|\bplant[àa]\b|\bninot\b/i.test(title)) {
+              continue;
+            }
+
+            const thumbUrl = extractBestCendraImageUrl(post.content?.rendered ?? '');
+            if (!thumbUrl) continue;
+
+            const parsed = parseCendraPostMetadata(title, post.date ?? '');
+            seenIds.add(id);
+            candidates.push({
+              id,
+              title,
+              year: parsed.year,
+              commission: parsed.commission,
+              artist: parsed.artist,
+              category: parsed.category,
+              pageUrl: post.link,
+              thumbUrl,
+            });
+          }
+
+          if (posts.length < 25) break;
+          await new Promise((r) => setTimeout(r, 140));
+        } catch {
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    progress.total = candidates.length;
+    progress.lastMessage = `Calculando firmas visuales de ${candidates.length} imágenes de Cendra Digital…`;
+
+    await runWithConcurrency(
+      candidates,
+      4,
+      async (item) => {
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        progress.processed += 1;
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'cendra',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: item.artist,
+            motto: null,
+            category: item.category,
+            section: null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // Skip undecodable image
+        }
+      },
+      90
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Cendra Digital indexado: +${progress.added} imágenes nuevas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
