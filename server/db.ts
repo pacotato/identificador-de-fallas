@@ -3,6 +3,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { matchesBilingualQuery } from './valencia-names.js';
 import type {
   ArchivedFalla,
   DatabaseStats,
@@ -320,26 +321,7 @@ export function searchHistoricalFallas(query: string, limit = 40): HistoricalFal
   const db = getDb();
   const q = query.trim();
 
-  const rows = (
-    q.length > 0
-      ? db
-          .prepare(
-            `SELECT id, year, commission, artist, motto, category, section, award, source_url
-             FROM historical_fallas
-             WHERE commission LIKE ? OR artist LIKE ? OR motto LIKE ? OR CAST(year AS TEXT) = ?
-             ORDER BY year DESC, commission ASC
-             LIMIT ?`
-          )
-          .all(`%${q}%`, `%${q}%`, `%${q}%`, q, limit)
-      : db
-          .prepare(
-            `SELECT id, year, commission, artist, motto, category, section, award, source_url
-             FROM historical_fallas
-             ORDER BY year DESC, commission ASC
-             LIMIT ?`
-          )
-          .all(limit)
-  ) as Array<{
+  type HistRow = {
     id: string;
     year: number;
     commission: string;
@@ -349,7 +331,34 @@ export function searchHistoricalFallas(query: string, limit = 40): HistoricalFal
     section: string | null;
     award: string | null;
     source_url: string;
-  }>;
+  };
+
+  let rows: HistRow[];
+  if (q.length > 0) {
+    const allRows = db
+      .prepare(
+        `SELECT id, year, commission, artist, motto, category, section, award, source_url
+         FROM historical_fallas
+         ORDER BY year DESC, commission ASC`
+      )
+      .all() as HistRow[];
+    rows = [];
+    for (const r of allRows) {
+      if (matchesBilingualQuery([r.commission, r.artist, r.motto, r.section, r.year], q)) {
+        rows.push(r);
+        if (rows.length >= limit) break;
+      }
+    }
+  } else {
+    rows = db
+      .prepare(
+        `SELECT id, year, commission, artist, motto, category, section, award, source_url
+         FROM historical_fallas
+         ORDER BY year DESC, commission ASC
+         LIMIT ?`
+      )
+      .all(limit) as HistRow[];
+  }
 
   return rows.map((r) => ({
     id: r.id,
@@ -865,26 +874,7 @@ export function searchOfficialCatalog(query: string, limit = 30): OfficialFallaR
   const db = getDb();
   const q = query.trim();
 
-  const rows = (
-    q.length > 0
-      ? db
-          .prepare(
-            `SELECT id, censo_id, category, year, commission, artist, motto, section, founding_year, boceto_url, lat, lng
-             FROM official_catalog
-             WHERE commission LIKE ? OR artist LIKE ? OR motto LIKE ? OR section LIKE ? OR CAST(censo_id AS TEXT) = ?
-             ORDER BY CASE WHEN category = 'grande' THEN 0 ELSE 1 END, commission ASC
-             LIMIT ?`
-          )
-          .all(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, q, limit)
-      : db
-          .prepare(
-            `SELECT id, censo_id, category, year, commission, artist, motto, section, founding_year, boceto_url, lat, lng
-             FROM official_catalog
-             ORDER BY CASE WHEN section IN ('E', 'IE', '1A') THEN 0 ELSE 1 END, category ASC, commission ASC
-             LIMIT ?`
-          )
-          .all(limit)
-  ) as Array<{
+  type OfficialRow = {
     id: string;
     censo_id: number;
     category: FallaCategory;
@@ -897,7 +887,39 @@ export function searchOfficialCatalog(query: string, limit = 30): OfficialFallaR
     boceto_url: string | null;
     lat: number | null;
     lng: number | null;
-  }>;
+  };
+
+  let rows: OfficialRow[];
+  if (q.length > 0) {
+    const allRows = db
+      .prepare(
+        `SELECT id, censo_id, category, year, commission, artist, motto, section, founding_year, boceto_url, lat, lng
+         FROM official_catalog
+         ORDER BY CASE WHEN category = 'grande' THEN 0 ELSE 1 END, commission ASC`
+      )
+      .all() as OfficialRow[];
+    rows = [];
+    for (const r of allRows) {
+      if (
+        matchesBilingualQuery(
+          [r.commission, r.artist, r.motto, r.section, r.censo_id, r.year],
+          q
+        )
+      ) {
+        rows.push(r);
+        if (rows.length >= limit) break;
+      }
+    }
+  } else {
+    rows = db
+      .prepare(
+        `SELECT id, censo_id, category, year, commission, artist, motto, section, founding_year, boceto_url, lat, lng
+         FROM official_catalog
+         ORDER BY CASE WHEN section IN ('E', 'IE', '1A') THEN 0 ELSE 1 END, category ASC, commission ASC
+         LIMIT ?`
+      )
+      .all(limit) as OfficialRow[];
+  }
 
   return rows.map((r) => ({
     id: r.id,
@@ -1451,50 +1473,7 @@ export function listReferenceImages(
   const q = query.trim();
   const hasSource = source === 'wikimedia' || source === 'flickr' || source === 'valencia_boceto';
 
-  const rows = (
-    q.length > 0 && hasSource
-      ? db
-          .prepare(
-            `SELECT id, source, title, year, commission, artist, motto, category, section,
-                    page_url, thumb_url, lat, lng
-             FROM reference_images
-             WHERE source = ? AND (title LIKE ? OR commission LIKE ? OR artist LIKE ? OR CAST(year AS TEXT) = ?)
-             ORDER BY year DESC, title ASC
-             LIMIT ?`
-          )
-          .all(source, `%${q}%`, `%${q}%`, `%${q}%`, q, limit)
-      : q.length > 0
-        ? db
-            .prepare(
-              `SELECT id, source, title, year, commission, artist, motto, category, section,
-                      page_url, thumb_url, lat, lng
-               FROM reference_images
-               WHERE title LIKE ? OR commission LIKE ? OR artist LIKE ? OR CAST(year AS TEXT) = ?
-               ORDER BY year DESC, title ASC
-               LIMIT ?`
-            )
-            .all(`%${q}%`, `%${q}%`, `%${q}%`, q, limit)
-        : hasSource
-          ? db
-              .prepare(
-                `SELECT id, source, title, year, commission, artist, motto, category, section,
-                        page_url, thumb_url, lat, lng
-                 FROM reference_images
-                 WHERE source = ?
-                 ORDER BY year DESC, indexed_at DESC
-                 LIMIT ?`
-              )
-              .all(source, limit)
-          : db
-              .prepare(
-                `SELECT id, source, title, year, commission, artist, motto, category, section,
-                        page_url, thumb_url, lat, lng
-                 FROM reference_images
-                 ORDER BY year DESC, indexed_at DESC
-                 LIMIT ?`
-              )
-              .all(limit)
-  ) as Array<{
+  type RefRow = {
     id: string;
     source: ReferenceSource;
     title: string;
@@ -1508,7 +1487,62 @@ export function listReferenceImages(
     thumb_url: string;
     lat: number | null;
     lng: number | null;
-  }>;
+  };
+
+  let rows: RefRow[];
+  if (q.length > 0) {
+    const allRows = (
+      hasSource
+        ? db
+            .prepare(
+              `SELECT id, source, title, year, commission, artist, motto, category, section,
+                      page_url, thumb_url, lat, lng
+               FROM reference_images
+               WHERE source = ?
+               ORDER BY year DESC, CASE WHEN category = 'grande' THEN 0 ELSE 1 END, commission ASC, title ASC`
+            )
+            .all(source)
+        : db
+            .prepare(
+              `SELECT id, source, title, year, commission, artist, motto, category, section,
+                      page_url, thumb_url, lat, lng
+               FROM reference_images
+               ORDER BY year DESC, CASE WHEN category = 'grande' THEN 0 ELSE 1 END, commission ASC, title ASC`
+            )
+            .all()
+    ) as RefRow[];
+
+    rows = [];
+    for (const r of allRows) {
+      if (matchesBilingualQuery([r.commission, r.title, r.artist, r.motto, r.year], q)) {
+        rows.push(r);
+        if (rows.length >= limit) break;
+      }
+    }
+  } else {
+    rows = (
+      hasSource
+        ? db
+            .prepare(
+              `SELECT id, source, title, year, commission, artist, motto, category, section,
+                      page_url, thumb_url, lat, lng
+               FROM reference_images
+               WHERE source = ?
+               ORDER BY year DESC, indexed_at DESC
+               LIMIT ?`
+            )
+            .all(source, limit)
+        : db
+            .prepare(
+              `SELECT id, source, title, year, commission, artist, motto, category, section,
+                      page_url, thumb_url, lat, lng
+               FROM reference_images
+               ORDER BY year DESC, indexed_at DESC
+               LIMIT ?`
+            )
+            .all(limit)
+    ) as RefRow[];
+  }
 
   return rows.map((r) => ({
     id: r.id,

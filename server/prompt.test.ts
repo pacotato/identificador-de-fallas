@@ -11,10 +11,15 @@ import {
   findReferencePhotoByMetadata,
   findVerifiedCommunityMatches,
   getDb,
+  listReferenceImages,
   loadSeedSnapshotIfEmpty,
   recordCommunityConfirmation,
   searchCatalogByKeywords,
 } from './db.js';
+import {
+  localizeCommissionName,
+  matchesBilingualQuery,
+} from './valencia-names.js';
 import {
   extractPhotosFromArticleHtml,
   isFallaRelevantMatch,
@@ -559,4 +564,46 @@ test('localizeProviderError returns localized messages in all 6 languages', () =
   assert.match(localizeProviderError('HIGH_DEMAND', 'fr'), /forte demande/i);
   assert.match(localizeProviderError('HIGH_DEMAND', 'de'), /stark ausgelastet/i);
   assert.match(localizeProviderError('HIGH_DEMAND', 'it'), /elevata richiesta/i);
+});
+
+test('bilingual València commission search & language display maps ES <-> VA cleanly', () => {
+  assert.equal(
+    localizeCommissionName('Illes Canàries-Trafalgar', 'es'),
+    'Islas Canarias-Trafalgar'
+  );
+  assert.equal(
+    localizeCommissionName("Illes Canàries-Dama d'Elx", 'es'),
+    'Islas Canarias-Dama de Elche'
+  );
+  assert.equal(
+    localizeCommissionName('Illes Canàries-Trafalgar', 'en'),
+    'Islas Canarias-Trafalgar'
+  );
+  assert.equal(
+    localizeCommissionName('Islas Canarias-Trafalgar', 'va'),
+    'Illes Canàries-Trafalgar'
+  );
+  assert.equal(
+    localizeCommissionName('Plaza del Ayuntamiento', 'va'),
+    "Plaça de l'Ajuntament"
+  );
+  assert.equal(
+    matchesBilingualQuery(["Illes Canàries-Dama d'Elx", 2026], 'islas'),
+    true
+  );
+  assert.equal(
+    matchesBilingualQuery(["Illes Canàries-Dama d'Elx", 2026], 'dama de elche'),
+    true
+  );
+  assert.equal(
+    matchesBilingualQuery(['Falla Islas Canarias 2024'], 'illes'),
+    true
+  );
+
+  // Verify live SQLite search for "islas" returns multiple Illes Canàries records (Grande & Infantil)
+  loadSeedSnapshotIfEmpty();
+  const hits = listReferenceImages('islas', 20);
+  assert.ok(hits.length >= 4, `Expected >=4 hits for "islas", got ${hits.length}`);
+  assert.ok(hits.some((h) => h.category === 'grande'));
+  assert.ok(hits.some((h) => h.category === 'infantil'));
 });

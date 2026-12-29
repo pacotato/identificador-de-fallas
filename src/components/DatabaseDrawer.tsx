@@ -11,6 +11,7 @@ import {
 import type {
   DatabaseStats,
   HistoricalFallaRecord,
+  Language,
   OfficialFallaRecord,
   ReferenceImageRecord,
   ReferenceSource,
@@ -20,6 +21,7 @@ import type { Translations } from '../i18n';
 interface DatabaseDrawerProps {
   open: boolean;
   t: Translations;
+  language: Language;
   stats: DatabaseStats | null;
   onStatsChange: (stats: DatabaseStats) => void;
   onClose: () => void;
@@ -28,6 +30,7 @@ interface DatabaseDrawerProps {
 export function DatabaseDrawer({
   open,
   t,
+  language,
   stats,
   onStatsChange,
   onClose,
@@ -55,8 +58,8 @@ export function DatabaseDrawer({
           : '';
       const url =
         currentTab === 'references'
-          ? `/api/database/references?q=${encodeURIComponent(currentQuery)}&limit=50${sourceParam}`
-          : `/api/database/catalog?q=${encodeURIComponent(currentQuery)}&limit=40`;
+          ? `/api/database/references?q=${encodeURIComponent(currentQuery)}&limit=50&lang=${encodeURIComponent(language)}${sourceParam}`
+          : `/api/database/catalog?q=${encodeURIComponent(currentQuery)}&limit=40&lang=${encodeURIComponent(language)}`;
 
       const res = await fetch(url);
       const data = await res.json();
@@ -78,7 +81,7 @@ export function DatabaseDrawer({
     if (!open) return;
     void loadTabData(tab, query, sourceFilter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, tab, query, sourceFilter]);
+  }, [open, tab, query, sourceFilter, language]);
 
   useEffect(() => {
     if (!open) return;
@@ -317,6 +320,14 @@ export function DatabaseDrawer({
                         <div className="history-meta">
                           <div className="history-top-row">
                             <span className="history-year">{ref.year ?? '—'}</span>
+                            {ref.source === 'valencia_boceto' && (
+                              <span className="mini-tag sketch">{t.sketchTag}</span>
+                            )}
+                            {ref.category !== 'desconocido' && (
+                              <span className="mini-tag accent">
+                                {t.categoryNames[ref.category]}
+                              </span>
+                            )}
                             <span className="mini-tag">
                               {ref.source === 'wikimedia'
                                 ? 'Wikimedia'
@@ -328,14 +339,21 @@ export function DatabaseDrawer({
                           <strong className="history-commission">
                             {ref.commission ?? ref.title}
                           </strong>
-                          <span className="history-artist">{ref.artist ?? ref.title}</span>
+                          <span className="history-artist">
+                            {ref.artist
+                              ? ref.motto
+                                ? `${ref.artist} · «${ref.motto}»`
+                                : ref.artist
+                              : ref.title}
+                          </span>
                           <a
                             href={ref.pageUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="boceto-link"
                           >
-                            {t.dbViewSource} <ExternalLink size={11} />
+                            {ref.source === 'valencia_boceto' ? t.dbViewSketch : t.dbViewSource}{' '}
+                            <ExternalLink size={11} />
                           </a>
                         </div>
                       </div>

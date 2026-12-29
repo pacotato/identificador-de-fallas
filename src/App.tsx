@@ -716,6 +716,7 @@ export function App() {
       <DatabaseDrawer
         open={databaseOpen}
         t={t}
+        language={language}
         stats={dbStats}
         onStatsChange={setDbStats}
         onClose={() => setDatabaseOpen(false)}

@@ -53,6 +53,7 @@ import {
   translateResultFieldsWithGemini,
   verifyAndAttachVisualCandidates,
 } from './providers.js';
+import { localizeCommissionName } from './valencia-names.js';
 import type {
   AnalysisDiagnostics,
   ArchivedFalla,
@@ -851,16 +852,27 @@ app.post('/api/database/index-bocetos', async (req, res) => {
   }
 });
 
+function parseRequestLanguage(raw: unknown): Language {
+  const valid = new Set<Language>(['es', 'va', 'en', 'fr', 'de', 'it']);
+  return typeof raw === 'string' && valid.has(raw as Language) ? (raw as Language) : 'es';
+}
+
 app.get('/api/database/references', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 40));
+  const lang = parseRequestLanguage(req.query.lang);
   const rawSource = typeof req.query.source === 'string' ? req.query.source : '';
   const source =
     rawSource === 'wikimedia' || rawSource === 'flickr' || rawSource === 'valencia_boceto'
       ? rawSource
       : undefined;
+  const records = listReferenceImages(q, limit, source).map((rec) => ({
+    ...rec,
+    commission: rec.commission ? localizeCommissionName(rec.commission, lang) : null,
+    title: localizeCommissionName(rec.title, lang),
+  }));
   res.json({
-    records: listReferenceImages(q, limit, source),
+    records,
     stats: getDatabaseStats(),
     indexing: getIndexingProgress(),
   });
@@ -869,9 +881,18 @@ app.get('/api/database/references', (req, res) => {
 app.get('/api/database/catalog', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 40));
+  const lang = parseRequestLanguage(req.query.lang);
+  const records = searchOfficialCatalog(q, limit).map((rec) => ({
+    ...rec,
+    commission: localizeCommissionName(rec.commission, lang),
+  }));
+  const historical = searchHistoricalFallas(q, limit).map((h) => ({
+    ...h,
+    commission: localizeCommissionName(h.commission, lang),
+  }));
   res.json({
-    records: searchOfficialCatalog(q, limit),
-    historical: searchHistoricalFallas(q, limit),
+    records,
+    historical,
     stats: getDatabaseStats(),
   });
 });
@@ -1511,6 +1532,29 @@ app.post('/api/identify', async (req, res) => {
         allLensMatches: allWebMatches,
         rejectedCandidates,
       });
+    }
+
+    // Format street/commission names in Valencian when `va` is active, Spanish for `es` and other languages
+    if (result.commission) {
+      result.commission = localizeCommissionName(result.commission, language);
+    }
+    if (result.alternatives) {
+      result.alternatives = result.alternatives.map((a) => ({
+        ...a,
+        commission: a.commission ? localizeCommissionName(a.commission, language) : a.commission,
+      }));
+    }
+    if (result.visualCandidates) {
+      result.visualCandidates = result.visualCandidates.map((c) => ({
+        ...c,
+        commission: c.commission ? localizeCommissionName(c.commission, language) : c.commission,
+      }));
+    }
+    if (result.nearbyCommissions) {
+      result.nearbyCommissions = result.nearbyCommissions.map((n) => ({
+        ...n,
+        commission: localizeCommissionName(n.commission, language),
+      }));
     }
 
     res.json(result);
