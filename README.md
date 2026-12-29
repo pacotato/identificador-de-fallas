@@ -7,11 +7,11 @@ Aplicación web full-stack (React + Vite + Express + TypeScript + SQLite nativo 
 ## Arquitectura de reconocimiento gratuito
 
 1. **Banco visual y catálogos pre-indexados en SQLite (`seed/identificador-de-fallas-seed.json.gz`) — 0 tokens**
-   - **22.610 imágenes indexadas** (**16.739 Fallas Grandes** + **5.871 Fallas Infantiles**) con firmas visuales (`dHash` + descriptor espacial RGB):
-     - **7.428** fotografías reales de **Wikimedia Commons** (años, *Falles infantils* y subcategorías por comisión).
-     - **6.500** fichas estructuradas y fotografías reales de **BDFallas** (3.337 Grandes + 3.163 Infantiles, con artista, lema y sección).
-     - **5.428** fotografías y bocetos de **Cendra Digital** (4.051 Grandes + 1.377 Infantiles).
-     - **1.971** fotografías de monumentos de **Distrito Fallas**.
+   - **38.010 imágenes indexadas** (**24.991 Fallas Grandes** + **13.019 Fallas Infantiles**) con firmas visuales (`dHash` + descriptor espacial RGB):
+     - **21.202** fichas completas y fotografías reales de **BDFallas** (100% del archivo: 10.920 Grandes + 10.282 Infantiles, con artista, lema y sección).
+     - **7.491** fotografías reales de **Wikimedia Commons** (100% de categorías, *Falles infantils* y búsqueda profunda).
+     - **5.733** fotografías y bocetos de **Cendra Digital** (4.348 Grandes + 1.385 Infantiles).
+     - **2.301** fotografías de monumentos de **Distrito Fallas**.
      - **690** bocetos oficiales del **Geoportal Open Data del Ayuntamiento de València** (345 Grandes + 345 Infantiles con coordenadas GPS).
      - **593** fotografías públicas de **Flickr / Openverse**.
    - **4.113 fichas documentales históricas (1887–2026)**: Open Data València (2017–2026), Ninot Indultat (1934–2026) y Wikipedia (Falla del Ayuntamiento y Sección Especial).
