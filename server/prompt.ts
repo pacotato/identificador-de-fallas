@@ -15,6 +15,7 @@ import type {
   NearbyCommission,
   Provider,
   ReferenceImageRecord,
+  RejectedCandidate,
 } from './types.js';
 
 const LANGUAGE_INSTRUCTIONS: Record<Language, string> = {
@@ -126,6 +127,7 @@ export function buildUserPrompt(params: {
   catalogKeywordHits?: CatalogKeywordHit[];
   referenceMatches?: ReferenceImageRecord[];
   partialArchiveMatches?: ArchivedFalla[];
+  rejectedCandidates?: RejectedCandidate[];
 }): string {
   const parts: string[] = [];
 
@@ -219,6 +221,16 @@ export function buildUserPrompt(params: {
     );
     parts.push(
       `\nCoincidencias parciales en el archivo local del usuario:\n${lines.join('\n')}`
+    );
+  }
+
+  if (params.rejectedCandidates && params.rejectedCandidates.length > 0) {
+    const rejLines = params.rejectedCandidates.map(
+      (r, idx) =>
+        `${idx + 1}. Año: ${r.year ?? '?'} · Comisión: ${r.commission ?? '?'} · Artista: ${r.artist ?? '?'}${r.motto ? ` · Lema: "${r.motto}"` : ''}`
+    );
+    parts.push(
+      `\nIMPORTANTE — FALLAS YA DESCARTADAS VISUALMENTE POR EL USUARIO (NO LAS REPITAS NI COMO PRINCIPAL NI EN ALTERNATIVAS):\nEl usuario ya vio las fotos de las siguientes fallas junto a la suya y confirmó que NO son la falla de su foto:\n${rejLines.join('\n')}\nBusca una falla COMPLETAMENTE DISTINTA a las anteriores. Si no encuentras otra opción fiable, responde con confidence "baja" y los campos en null.`
     );
   }
 

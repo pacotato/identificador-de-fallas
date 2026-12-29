@@ -1282,6 +1282,113 @@ export function deleteArchivedFalla(id: number): boolean {
   return Number(info.changes) > 0;
 }
 
+/**
+ * Looks up a stored reference photograph (Wikimedia, Flickr, or València Boceto)
+ * matching a proposed commission / year / motto so we can visually compare it side-by-side.
+ */
+export function findReferencePhotoByMetadata(params: {
+  commission?: string | null;
+  year?: number | null;
+  motto?: string | null;
+}): { imageUrl: string; pageUrl: string | null; sourceLabel: string } | null {
+  const db = getDb();
+  const normalize = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const stop = new Set(['falla', 'fallas', 'falles', 'plaza', 'placa', 'calle', 'carrer', 'valencia', 'municipal']);
+  const commTokens = params.commission
+    ? normalize(params.commission)
+        .split(' ')
+        .filter((w) => w.length >= 4 && !stop.has(w))
+    : [];
+  const mottoTokens = params.motto
+    ? normalize(params.motto)
+        .split(' ')
+        .filter((w) => w.length >= 4 && !stop.has(w))
+    : [];
+  const isMuni = Boolean(params.commission && /ayuntamiento|ajuntament|municipal/i.test(params.commission));
+
+  const rows = params.year
+    ? (db
+        .prepare(
+          `SELECT source, title, year, commission, motto, page_url, thumb_url
+           FROM reference_images
+           WHERE year = ?`
+        )
+        .all(params.year) as Array<{
+        source: ReferenceSource;
+        title: string;
+        year: number | null;
+        commission: string | null;
+        motto: string | null;
+        page_url: string;
+        thumb_url: string;
+      }>)
+    : [];
+
+  let best: { score: number; imageUrl: string; pageUrl: string | null; sourceLabel: string } | null = null;
+
+  for (const r of rows) {
+    const hay = normalize(`${r.title} ${r.commission ?? ''} ${r.motto ?? ''}`);
+    let score = 0;
+    for (const t of commTokens) {
+      if (hay.includes(t)) score += 3;
+    }
+    for (const t of mottoTokens) {
+      if (hay.includes(t)) score += 4;
+    }
+    if (isMuni && /ayuntamiento|ajuntament|municipal/.test(hay)) score += 4;
+    if (score >= 3) {
+      // Prefer real photographs (wikimedia/flickr) over sketches
+      const photoBonus = r.source === 'valencia_boceto' ? 0 : 2;
+      const total = score + photoBonus;
+      if (!best || total > best.score) {
+        best = {
+          score: total,
+          imageUrl: r.thumb_url,
+          pageUrl: r.page_url || null,
+          sourceLabel:
+            r.source === 'wikimedia'
+              ? 'Wikimedia Commons'
+              : r.source === 'flickr'
+                ? 'Flickr'
+                : 'Open Data València',
+        };
+      }
+    }
+  }
+
+  if (best) return { imageUrl: best.imageUrl, pageUrl: best.pageUrl, sourceLabel: best.sourceLabel };
+
+  // Fallback to official_catalog boceto_url if same year
+  if (params.year && commTokens.length > 0) {
+    const officialRows = db
+      .prepare(
+        `SELECT commission, motto, boceto_url FROM official_catalog WHERE year = ? AND boceto_url IS NOT NULL`
+      )
+      .all(params.year) as Array<{ commission: string; motto: string | null; boceto_url: string }>;
+    for (const o of officialRows) {
+      const hay = normalize(`${o.commission} ${o.motto ?? ''}`);
+      const hits = commTokens.filter((t) => hay.includes(t)).length;
+      if (hits > 0 && o.boceto_url) {
+        return {
+          imageUrl: o.boceto_url,
+          pageUrl: o.boceto_url,
+          sourceLabel: 'Open Data València',
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
 
 interface SeedSnapshot {
   exportedAt: string;

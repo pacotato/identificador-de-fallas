@@ -16,7 +16,9 @@ import type {
   HistoryEntry,
   Language,
   PreparedImage,
+  RejectedCandidate,
   ServerConfigResponse,
+  VisualCandidate,
 } from './types';
 import { prepareImageFile } from './utils/image';
 import {
@@ -44,6 +46,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FallaIdentification | null>(null);
   const [activeExample, setActiveExample] = useState<ExampleFalla | null>(null);
+  const [rejectedCandidates, setRejectedCandidates] = useState<RejectedCandidate[]>([]);
 
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -101,6 +104,7 @@ export function App() {
       setResult(null);
       setUserHint('');
       setLastAnalyzedHint('');
+      setRejectedCandidates([]);
       try {
         const prepared = await prepareImageFile(file);
         setImage(prepared);
@@ -138,11 +142,16 @@ export function App() {
   const activeKeyOnServer = Boolean(serverConfig?.gemini.configuredOnServer);
   const apiConfigured = Boolean(activeKeyInBrowser || activeKeyOnServer || serverConfig === null);
 
-  const runAnalyze = async (skipLocalMatch = false) => {
+  const runAnalyze = async (
+    skipLocalMatch = false,
+    extraRejected?: RejectedCandidate[]
+  ) => {
     if (!image) return;
     setError(null);
     setActiveExample(null);
     setIsAnalyzing(true);
+
+    const effectiveRejected = extraRejected ?? [];
 
     try {
       const headers: Record<string, string> = {
@@ -170,6 +179,7 @@ export function App() {
           userHint: userHint.trim() || undefined,
           exifHints: useExifHints && image.exif ? image.exif : undefined,
           visualSignature: image.visualSignature,
+          rejectedCandidates: effectiveRejected.length > 0 ? effectiveRejected : undefined,
         }),
       });
 
@@ -243,7 +253,47 @@ export function App() {
     setActiveExample(null);
     setUserHint('');
     setLastAnalyzedHint('');
+    setRejectedCandidates([]);
     setError(null);
+  };
+
+  const handleConfirmCandidate = (candidate: VisualCandidate) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const updated: FallaIdentification = {
+        ...prev,
+        year: candidate.year,
+        yearRange: candidate.yearRange ?? prev.yearRange,
+        artist: candidate.artist,
+        commission: candidate.commission,
+        commissionNumber: candidate.commissionNumber ?? prev.commissionNumber,
+        motto: candidate.motto ?? prev.motto,
+        category: candidate.category,
+        section: candidate.section ?? prev.section,
+        award: candidate.award ?? prev.award,
+        neighborhood: candidate.neighborhood ?? prev.neighborhood,
+        summary: candidate.summary || prev.summary,
+        visualClues: candidate.visualClues.length > 0 ? candidate.visualClues : prev.visualClues,
+        fieldCertainty: candidate.fieldCertainty,
+        confidence: 'alta',
+        confidenceScore: Math.max(prev.confidenceScore, candidate.visualMatchScore, 90),
+        requiresVisualConfirmation: false,
+      };
+      // Update latest history entry with user's confirmed candidate
+      setHistory((hist) => {
+        if (hist.length === 0) return hist;
+        const next = [{ ...hist[0], result: updated }, ...hist.slice(1)];
+        saveHistory(next);
+        return next;
+      });
+      return updated;
+    });
+  };
+
+  const handleKeepSearching = (newlyRejected: RejectedCandidate[]) => {
+    const merged = [...rejectedCandidates, ...newlyRejected].slice(0, 12);
+    setRejectedCandidates(merged);
+    void runAnalyze(true, merged);
   };
 
   const handleSelectExample = (example: ExampleFalla) => {
@@ -368,7 +418,9 @@ export function App() {
                 isExample={Boolean(activeExample)}
                 isAnalyzing={isAnalyzing}
                 onNewAnalysis={handleClearImage}
-                onForceAiReanalyze={() => void runAnalyze(true)}
+                onForceAiReanalyze={() => void runAnalyze(true, rejectedCandidates)}
+                onConfirmCandidate={handleConfirmCandidate}
+                onKeepSearching={handleKeepSearching}
                 onSaveToArchive={handleSaveToArchive}
               />
             </div>

@@ -142,6 +142,19 @@ export interface Translations {
   exampleNotice: string;
   imageProcessError: string;
   serverConnectError: string;
+  verifyTitle: string;
+  verifySubtitle: string;
+  verifyYourPhoto: string;
+  verifyFoundPhoto: string;
+  verifyYes: string;
+  verifyNo: string;
+  verifyOpenSource: string;
+  verifyNoneTitle: string;
+  verifyNoneBody: string;
+  verifyKeepSearching: string;
+  verifyWrongMatch: string;
+  verifyNoMatchTitle: string;
+  verifyNoMatchBody: string;
 }
 
 const ES: Translations = {
@@ -288,6 +301,21 @@ const ES: Translations = {
   exampleNotice: 'Ficha de ejemplo · Sube una foto real para analizar tu propia falla.',
   imageProcessError: 'No se pudo procesar la imagen seleccionada.',
   serverConnectError: 'Error al conectar con el servidor.',
+  verifyTitle: '¿Es esta falla?',
+  verifySubtitle: 'Compara tu foto con la falla encontrada antes de ver los datos.',
+  verifyYourPhoto: 'Tu foto',
+  verifyFoundPhoto: 'Falla encontrada',
+  verifyYes: 'Sí, es esta falla',
+  verifyNo: 'No es esta',
+  verifyOpenSource: 'Ver fuente',
+  verifyNoneTitle: 'Ninguna coincide',
+  verifyNoneBody:
+    'Podemos seguir buscando descartando las anteriores. Si recuerdas el barrio, la década o si era infantil, añádelo como pista.',
+  verifyKeepSearching: 'Seguir buscando',
+  verifyWrongMatch: '¿No era esta?',
+  verifyNoMatchTitle: 'No hemos encontrado esta falla',
+  verifyNoMatchBody:
+    'No hay ninguna foto coincidente para confirmar este monumento con seguridad. Prueba añadiendo una pista (barrio, año aproximado o modalidad).',
 };
 
 const VA: Translations = {
@@ -434,6 +462,21 @@ const VA: Translations = {
   exampleNotice: 'Fitxa d’exemple · Puja una foto real per a analitzar la teua pròpia falla.',
   imageProcessError: 'No s’ha pogut processar la imatge seleccionada.',
   serverConnectError: 'Error en connectar amb el servidor.',
+  verifyTitle: 'És esta falla?',
+  verifySubtitle: 'Compara la teua foto amb la falla trobada abans de vore les dades.',
+  verifyYourPhoto: 'La teua foto',
+  verifyFoundPhoto: 'Falla trobada',
+  verifyYes: 'Sí, és esta falla',
+  verifyNo: 'No és esta',
+  verifyOpenSource: 'Vore font',
+  verifyNoneTitle: 'Cap coincidix',
+  verifyNoneBody:
+    'Podem continuar buscant descartant les anteriors. Si recordes el barri, la dècada o si era infantil, afig-ho com a pista.',
+  verifyKeepSearching: 'Continuar buscant',
+  verifyWrongMatch: 'No era esta?',
+  verifyNoMatchTitle: 'No hem trobat esta falla',
+  verifyNoMatchBody:
+    'No hi ha cap foto coincident per a confirmar este monument amb seguretat. Prova afegint una pista (barri, any aproximat o modalitat).',
 };
 
 const EN: Translations = {
@@ -580,6 +623,21 @@ const EN: Translations = {
   exampleNotice: 'Sample card · Upload a real photo to identify your own falla.',
   imageProcessError: 'Could not process the selected image.',
   serverConnectError: 'Could not connect to the server.',
+  verifyTitle: 'Is this the falla?',
+  verifySubtitle: 'Compare your photo with the matched falla before viewing its details.',
+  verifyYourPhoto: 'Your photo',
+  verifyFoundPhoto: 'Matched falla',
+  verifyYes: 'Yes, that’s it',
+  verifyNo: 'No, different falla',
+  verifyOpenSource: 'View source',
+  verifyNoneTitle: 'None of these match',
+  verifyNoneBody:
+    'We can keep searching while excluding the rejected ones. Adding a hint (district, decade, or category) helps narrow it down.',
+  verifyKeepSearching: 'Keep searching',
+  verifyWrongMatch: 'Wrong falla?',
+  verifyNoMatchTitle: 'No matching falla found',
+  verifyNoMatchBody:
+    'We couldn’t find a matching photo to confirm this monument reliably. Try adding a hint (district, approximate year, or category).',
 };
 
 const FR: Translations = {
@@ -726,6 +784,21 @@ const FR: Translations = {
   exampleNotice: 'Fiche d’exemple · Importez une vraie photo pour analyser votre falla.',
   imageProcessError: 'Impossible de traiter l’image sélectionnée.',
   serverConnectError: 'Erreur de connexion au serveur.',
+  verifyTitle: 'Est-ce cette falla ?',
+  verifySubtitle: 'Comparez votre photo avec la falla trouvée avant d’afficher la fiche.',
+  verifyYourPhoto: 'Votre photo',
+  verifyFoundPhoto: 'Falla trouvée',
+  verifyYes: 'Oui, c’est celle-ci',
+  verifyNo: 'Non, ce n’est pas celle-ci',
+  verifyOpenSource: 'Voir la source',
+  verifyNoneTitle: 'Aucune ne correspond',
+  verifyNoneBody:
+    'Nous pouvons poursuivre la recherche en écartant ces pistes. Ajoutez un indice (quartier, décennie ou catégorie) si vous en avez un.',
+  verifyKeepSearching: 'Continuer la recherche',
+  verifyWrongMatch: 'Ce n’était pas celle-ci ?',
+  verifyNoMatchTitle: 'Aucune falla correspondante trouvée',
+  verifyNoMatchBody:
+    'Aucune photo correspondante n’a permis de confirmer ce monument avec fiabilité. Essayez en ajoutant un indice (quartier, année ou catégorie).',
 };
 
 const DE: Translations = {
@@ -872,6 +945,21 @@ const DE: Translations = {
   exampleNotice: 'Beispieleintrag · Lade ein echtes Foto hoch, um deine Falla zu erkennen.',
   imageProcessError: 'Das ausgewählte Bild konnte nicht verarbeitet werden.',
   serverConnectError: 'Verbindung zum Server fehlgeschlagen.',
+  verifyTitle: 'Ist es diese Falla?',
+  verifySubtitle: 'Vergleiche dein Foto mit dem Treffer, bevor die Details angezeigt werden.',
+  verifyYourPhoto: 'Dein Foto',
+  verifyFoundPhoto: 'Gefundene Falla',
+  verifyYes: 'Ja, das ist sie',
+  verifyNo: 'Nein, eine andere',
+  verifyOpenSource: 'Quelle ansehen',
+  verifyNoneTitle: 'Keine passt',
+  verifyNoneBody:
+    'Wir können weitersuchen und die bisherigen Treffer ausschließen. Ein Hinweis (Viertel, Jahrzehnt oder Kategorie) hilft dabei.',
+  verifyKeepSearching: 'Weitersuchen',
+  verifyWrongMatch: 'Doch eine andere?',
+  verifyNoMatchTitle: 'Keine passende Falla gefunden',
+  verifyNoMatchBody:
+    'Wir konnten kein passendes Vergleichsfoto finden, um diese Falla sicher zu bestätigen. Versuche es mit einem Hinweis (Viertel, Jahr oder Kategorie).',
 };
 
 const IT: Translations = {
@@ -1018,6 +1106,21 @@ const IT: Translations = {
   exampleNotice: 'Scheda di esempio · Carica una foto reale per analizzare la tua falla.',
   imageProcessError: 'Impossibile elaborare l’immagine selezionata.',
   serverConnectError: 'Errore di connessione al server.',
+  verifyTitle: 'È questa la falla?',
+  verifySubtitle: 'Confronta la tua foto con la falla trovata prima di vedere i dati.',
+  verifyYourPhoto: 'La tua foto',
+  verifyFoundPhoto: 'Falla trovata',
+  verifyYes: 'Sì, è questa',
+  verifyNo: 'No, è un’altra',
+  verifyOpenSource: 'Vedi fonte',
+  verifyNoneTitle: 'Nessuna corrisponde',
+  verifyNoneBody:
+    'Possiamo continuare a cercare escludendo quelle già scartate. Aggiungere un indizio (quartiere, decennio o categoria) può aiutare.',
+  verifyKeepSearching: 'Continua a cercare',
+  verifyWrongMatch: 'Non era questa?',
+  verifyNoMatchTitle: 'Nessuna falla corrispondente trovata',
+  verifyNoMatchBody:
+    'Non abbiamo trovato alcuna foto corrispondente per confermare questo monumento con sicurezza. Prova ad aggiungere un indizio.',
 };
 
 const TRANSLATIONS_MAP: Record<Language, Translations> = {

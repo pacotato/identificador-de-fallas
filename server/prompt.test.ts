@@ -6,8 +6,19 @@ import {
   filterLinksForIdentifiedFalla,
   parseIdentificationResponse,
 } from './prompt.js';
-import { computeVisualSimilarity, loadSeedSnapshotIfEmpty, searchCatalogByKeywords } from './db.js';
-import { isFallaRelevantMatch, isSpecialistFallaUrl, rankLensMatches } from './lens.js';
+import {
+  computeVisualSimilarity,
+  findReferencePhotoByMetadata,
+  loadSeedSnapshotIfEmpty,
+  searchCatalogByKeywords,
+} from './db.js';
+import {
+  isFallaRelevantMatch,
+  isSafePublicImageUrl,
+  isSpecialistFallaUrl,
+  rankLensMatches,
+} from './lens.js';
+import { isCandidateRejected } from './providers.js';
 
 test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
   const raw = `Aquí tienes la ficha:
@@ -339,4 +350,42 @@ test('multi-language prompts and honesty guardrails support EN, FR, DE, IT', () 
   });
 
   assert.match(deRes.uncertainNotice ?? '', /Sicherheit/);
+});
+
+test('visual verification helpers block SSRF URLs and exclude rejected candidates', () => {
+  assert.equal(isSafePublicImageUrl('https://upload.wikimedia.org/test.jpg'), true);
+  assert.equal(isSafePublicImageUrl('http://127.0.0.1:3001/secret'), false);
+  assert.equal(isSafePublicImageUrl('http://localhost/admin'), false);
+  assert.equal(isSafePublicImageUrl('http://192.168.1.5/img.jpg'), false);
+  assert.equal(isSafePublicImageUrl('file:///etc/passwd'), false);
+
+  const rejected = [
+    { year: 2023, commission: 'Exposición - Micer Mascó', motto: 'Kromàtica' },
+  ];
+  assert.equal(
+    isCandidateRejected({ year: 2023, commission: 'Falla Exposición - Micer Mascó' }, rejected),
+    true
+  );
+  assert.equal(
+    isCandidateRejected({ year: 2024, commission: 'Exposición - Micer Mascó' }, rejected),
+    false
+  );
+  assert.equal(
+    isCandidateRejected({ year: 2023, commission: 'Convento Jerusalén' }, rejected),
+    false
+  );
+
+  const promptWithRej = buildUserPrompt({
+    language: 'es',
+    rejectedCandidates: rejected,
+  });
+  assert.match(promptWithRej, /DESCARTADAS VISUALMENTE/);
+  assert.match(promptWithRej, /Exposición - Micer Mascó/);
+
+  loadSeedSnapshotIfEmpty();
+  const refPhoto = findReferencePhotoByMetadata({
+    commission: 'Plaza del Ayuntamiento (Falla Municipal)',
+    year: 2024,
+  });
+  assert.ok(refPhoto === null || refPhoto.imageUrl.startsWith('http'));
 });

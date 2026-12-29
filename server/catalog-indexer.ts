@@ -73,16 +73,31 @@ const FLICKR_TAG_QUERIES = [
   'fallas2024,valencia',
   'fallas2023,valencia',
   'fallas2022,valencia',
+  'fallas2021,valencia',
   'fallas2019,valencia',
   'fallas2018,valencia',
   'fallas2017,valencia',
   'fallas2016,valencia',
   'fallas2015,valencia',
+  'fallas2014,valencia',
+  'fallas2013,valencia',
+  'fallas2012,valencia',
+  'fallas2011,valencia',
+  'fallas2010,valencia',
+  'fallas2009,valencia',
+  'fallas2008,valencia',
   'fallaespecial,valencia',
   'conventojerusalen,fallas',
   'najordana,fallas',
   'plazadelpilar,fallas',
   'ayuntamiento,fallas,valencia',
+  'cuba,fallas,valencia',
+  'sueca,fallas,valencia',
+  'campanar,fallas,valencia',
+  'exposicion,fallas,valencia',
+  'ruzafa,fallas,valencia',
+  'almirantecadarso,fallas',
+  'mercatcentral,fallas',
 ];
 
 let progress: IndexingProgress = {
@@ -284,6 +299,16 @@ async function fetchWikimediaCategoryQueue(): Promise<CategoryTarget[]> {
     },
   ];
 
+  // Include all 19+ subcategories of Falla de l'Ajuntament!
+  const ajSubs = await fetchSubcategories("Category:Falla_de_l'Ajuntament", 50);
+  for (const s of ajSubs) {
+    queue.push({
+      title: s,
+      year: extractYearFromText(s),
+      commissionHint: "Plaça de l'Ajuntament (Falla Municipal)",
+    });
+  }
+
   const yearCatTitles = await fetchSubcategories('Category:Falles_de_València_by_year', 50);
   const sortedYears = yearCatTitles
     .map((title) => ({ title, year: extractYearFromText(title) }))
@@ -293,10 +318,10 @@ async function fetchWikimediaCategoryQueue(): Promise<CategoryTarget[]> {
     queue.push({ title: yc.title, year: yc.year, commissionHint: null });
   }
 
-  const recentYears = sortedYears.slice(0, 12);
+  // Traverse commission subcategories across ALL available years!
   const subcatLists = await Promise.all(
-    recentYears.map(async (yc) => {
-      const subs = await fetchSubcategories(yc.title, 50);
+    sortedYears.map(async (yc) => {
+      const subs = await fetchSubcategories(yc.title, 80);
       return subs
         .filter((s) => !SKIP_SUBCAT_PATTERNS.some((re) => re.test(s)))
         .map((s) => ({
@@ -324,7 +349,7 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
   }
 
   const existingIds = getExistingReferenceIds('wikimedia');
-  const clampedLimit = Math.max(10, Math.min(350, maxNewImages));
+  const clampedLimit = Math.max(10, Math.min(2500, maxNewImages));
 
   progress = {
     running: true,
@@ -362,7 +387,7 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
       apiUrl.searchParams.set('generator', 'categorymembers');
       apiUrl.searchParams.set('gcmtitle', cat.title);
       apiUrl.searchParams.set('gcmtype', 'file');
-      apiUrl.searchParams.set('gcmlimit', '40');
+      apiUrl.searchParams.set('gcmlimit', '50');
       apiUrl.searchParams.set('prop', 'imageinfo');
       apiUrl.searchParams.set('iiprop', 'url|mime|extmetadata');
       apiUrl.searchParams.set('iiurlwidth', '256');
@@ -429,7 +454,7 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
     progress.total = candidates.length;
     progress.lastMessage = `Calculando firmas visuales de ${candidates.length} fotografías de Wikimedia Commons…`;
 
-    await runWithConcurrency(candidates, 4, async (item) => {
+    await runWithConcurrency(candidates, 8, async (item) => {
       const buf = await fetchImageBuffer(item.thumbUrl);
       progress.processed += 1;
       if (!buf) return;
@@ -556,7 +581,7 @@ export async function indexFlickrFallas(maxNewImages = 150): Promise<{
   }
 
   const existingIds = getExistingReferenceIds('flickr');
-  const clampedLimit = Math.max(10, Math.min(300, maxNewImages));
+  const clampedLimit = Math.max(10, Math.min(600, maxNewImages));
 
   progress = {
     running: true,

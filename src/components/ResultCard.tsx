@@ -7,13 +7,22 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
+  Loader2,
   RefreshCw,
   RotateCcw,
+  Search,
   Share2,
   ShieldAlert,
   Sparkles,
+  X,
 } from 'lucide-react';
-import type { FallaCategory, FallaIdentification, PreparedImage } from '../types';
+import type {
+  FallaCategory,
+  FallaIdentification,
+  PreparedImage,
+  RejectedCandidate,
+  VisualCandidate,
+} from '../types';
 import type { Translations } from '../i18n';
 
 interface ResultCardProps {
@@ -24,6 +33,8 @@ interface ResultCardProps {
   isAnalyzing?: boolean;
   onNewAnalysis: () => void;
   onForceAiReanalyze?: () => void;
+  onConfirmCandidate?: (candidate: VisualCandidate) => void;
+  onKeepSearching?: (rejected: RejectedCandidate[]) => void;
   onSaveToArchive?: (payload: {
     year: number | null;
     artist: string | null;
@@ -34,6 +45,10 @@ interface ResultCardProps {
   }) => Promise<void>;
 }
 
+function toProxiedImageUrl(rawUrl: string): string {
+  return `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
+}
+
 export function ResultCard({
   t,
   result,
@@ -42,6 +57,8 @@ export function ResultCard({
   isAnalyzing,
   onNewAnalysis,
   onForceAiReanalyze,
+  onConfirmCandidate,
+  onKeepSearching,
   onSaveToArchive,
 }: ResultCardProps) {
   const [copied, setCopied] = useState(false);
@@ -49,6 +66,12 @@ export function ResultCard({
   const [savingArchive, setSavingArchive] = useState(false);
   const [savedArchive, setSavedArchive] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Interactive visual confirmation state ("¿Es esta falla?")
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [rejectedInBatch, setRejectedInBatch] = useState<RejectedCandidate[]>([]);
+  const [confirmedVisual, setConfirmedVisual] = useState(false);
+  const [imgFallbackDirect, setImgFallbackDirect] = useState<Record<string, boolean>>({});
 
   const [editYear, setEditYear] = useState(result.year ? String(result.year) : '');
   const [editArtist, setEditArtist] = useState(result.artist ?? '');
@@ -58,6 +81,14 @@ export function ResultCard({
   const [editCategory, setEditCategory] = useState<FallaCategory>(
     result.category === 'desconocido' ? 'grande' : result.category
   );
+
+  // Reset confirmation stepper only when a fresh analysis arrives
+  useEffect(() => {
+    setCandidateIdx(0);
+    setRejectedInBatch([]);
+    setConfirmedVisual(!result.requiresVisualConfirmation);
+    setImgFallbackDirect({});
+  }, [result.analyzedAt, result.requiresVisualConfirmation]);
 
   useEffect(() => {
     setShowArchiveForm(false);
@@ -71,6 +102,199 @@ export function ResultCard({
     setEditCategory(result.category === 'desconocido' ? 'grande' : result.category);
   }, [result]);
 
+  if (!result.isFalla) {
+    return (
+      <section className="panel result-panel not-falla-card">
+        <div className="not-falla-icon">
+          <ShieldAlert size={26} />
+        </div>
+        <h2>{t.notFallaTitle}</h2>
+        <p>{result.nonFallaReason || t.notFallaFallback}</p>
+        <button type="button" className="btn btn-primary" onClick={onNewAnalysis}>
+          <RotateCcw size={15} />
+          {t.newAnalysis}
+        </button>
+      </section>
+    );
+  }
+
+  const visualCandidates = result.visualCandidates ?? [];
+  const inConfirmationFlow = Boolean(
+    !isExample && image && visualCandidates.length > 0 && !confirmedVisual
+  );
+
+  // --- STATE A: Interactive Side-by-Side Visual Verification ("¿Es esta falla?") ---
+  if (inConfirmationFlow) {
+    const activeCandidate = visualCandidates[candidateIdx];
+
+    if (activeCandidate) {
+      const refSrc = imgFallbackDirect[activeCandidate.id]
+        ? activeCandidate.referenceImageUrl
+        : toProxiedImageUrl(activeCandidate.referenceImageUrl);
+
+      const handleRejectCurrent = () => {
+        const nextRejected: RejectedCandidate = {
+          year: activeCandidate.year,
+          artist: activeCandidate.artist,
+          commission: activeCandidate.commission,
+          motto: activeCandidate.motto,
+          referenceImageUrl: activeCandidate.referenceImageUrl,
+        };
+        setRejectedInBatch((prev) => [...prev, nextRejected]);
+        setCandidateIdx((prev) => prev + 1);
+      };
+
+      const handleAcceptCurrent = () => {
+        setConfirmedVisual(true);
+        onConfirmCandidate?.(activeCandidate);
+      };
+
+      return (
+        <section className="panel result-panel verify-panel">
+          <div className="verify-header">
+            <div>
+              <h2 className="verify-title">{t.verifyTitle}</h2>
+              <p className="verify-subtitle">{t.verifySubtitle}</p>
+            </div>
+            {visualCandidates.length > 1 && (
+              <span className="verify-counter">
+                {candidateIdx + 1} / {visualCandidates.length}
+              </span>
+            )}
+          </div>
+
+          <div className="verify-grid">
+            <figure className="verify-photo-card">
+              <div className="verify-photo-frame">
+                <img src={image!.previewUrl} alt={t.verifyYourPhoto} />
+              </div>
+              <figcaption className="verify-caption">{t.verifyYourPhoto}</figcaption>
+            </figure>
+
+            <figure className="verify-photo-card candidate">
+              <div className="verify-photo-frame">
+                <img
+                  src={refSrc}
+                  alt={activeCandidate.commission ?? t.verifyFoundPhoto}
+                  referrerPolicy="no-referrer"
+                  onError={() => {
+                    if (!imgFallbackDirect[activeCandidate.id]) {
+                      setImgFallbackDirect((prev) => ({ ...prev, [activeCandidate.id]: true }));
+                    }
+                  }}
+                />
+              </div>
+              <figcaption className="verify-caption">
+                <span>{t.verifyFoundPhoto}</span>
+                {activeCandidate.referencePageUrl && (
+                  <a
+                    href={activeCandidate.referencePageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="verify-source-link"
+                  >
+                    {t.verifyOpenSource} <ExternalLink size={11} />
+                  </a>
+                )}
+              </figcaption>
+            </figure>
+          </div>
+
+          {activeCandidate.visualMatchReason && (
+            <p className="verify-note">{activeCandidate.visualMatchReason}</p>
+          )}
+
+          <div className="verify-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-lg"
+              onClick={handleAcceptCurrent}
+              disabled={isAnalyzing}
+            >
+              <Check size={18} />
+              {t.verifyYes}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-lg"
+              onClick={handleRejectCurrent}
+              disabled={isAnalyzing}
+            >
+              <X size={18} />
+              {t.verifyNo}
+            </button>
+          </div>
+        </section>
+      );
+    }
+
+    // All queued candidates in this batch were rejected by the user
+    return (
+      <section className="panel result-panel not-falla-card">
+        <div className="not-falla-icon">
+          <Search size={24} />
+        </div>
+        <h2>{t.verifyNoneTitle}</h2>
+        <p>{t.verifyNoneBody}</p>
+        <div className="verify-actions-inline">
+          {onKeepSearching && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onKeepSearching(rejectedInBatch)}
+              disabled={isAnalyzing}
+            >
+              {isAnalyzing ? <Loader2 size={16} className="spin" /> : <Search size={16} />}
+              {isAnalyzing ? t.analyzingButton : t.verifyKeepSearching}
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={onNewAnalysis}>
+            <RotateCcw size={15} />
+            {t.newAnalysis}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  // --- STATE C: Honest No-Match State (instead of hallucinated false positive) ---
+  const isEmptyUnmatched =
+    !isExample &&
+    result.confidence === 'baja' &&
+    result.year === null &&
+    !result.artist &&
+    !result.commission;
+
+  if (isEmptyUnmatched) {
+    return (
+      <section className="panel result-panel not-falla-card">
+        <div className="not-falla-icon">
+          <AlertTriangle size={24} />
+        </div>
+        <h2>{t.verifyNoMatchTitle}</h2>
+        <p>{result.uncertainNotice || t.verifyNoMatchBody}</p>
+        <div className="verify-actions-inline">
+          {onForceAiReanalyze && image && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={onForceAiReanalyze}
+              disabled={isAnalyzing}
+            >
+              {isAnalyzing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+              {isAnalyzing ? t.analyzingButton : t.reanalyzeWithNewHint}
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={onNewAnalysis}>
+            <RotateCcw size={15} />
+            {t.newAnalysis}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  // --- STATE B: Confirmed / Verified Editorial Ficha ---
   const certainty = result.fieldCertainty ?? {
     year: result.year !== null ? 'probable' : 'desconocido',
     artist: result.artist ? 'probable' : 'desconocido',
@@ -144,34 +368,12 @@ export function ResultCard({
     }
   };
 
-  if (!result.isFalla) {
-    return (
-      <section className="panel result-panel not-falla-card">
-        <div className="not-falla-icon">
-          <ShieldAlert size={26} />
-        </div>
-        <h2>{t.notFallaTitle}</h2>
-        <p>{result.nonFallaReason || t.notFallaFallback}</p>
-        <button type="button" className="btn btn-primary" onClick={onNewAnalysis}>
-          <RotateCcw size={15} />
-          {t.newAnalysis}
-        </button>
-      </section>
-    );
-  }
-
-  // Merge strictly relevant links cleanly without duplication
-  const relatedLinks: Array<{ title: string; url: string; source?: string; specialist?: boolean }> = [];
+  const relatedLinks: Array<{ title: string; url: string; source?: string }> = [];
   const seenUrls = new Set<string>();
   for (const m of result.lensMatches ?? []) {
     if (!seenUrls.has(m.link)) {
       seenUrls.add(m.link);
-      relatedLinks.push({
-        title: m.title,
-        url: m.link,
-        source: m.source,
-        specialist: m.isSpecialistSource,
-      });
+      relatedLinks.push({ title: m.title, url: m.link, source: m.source });
     }
   }
   for (const s of result.sources) {
@@ -181,11 +383,10 @@ export function ResultCard({
     }
   }
 
-  const showAlternativesUpfront = result.confidence === 'baja' && result.alternatives.length > 0;
   const hasSecondaryDetails = Boolean(
     result.visualClues.length > 0 ||
       result.catalogCrossCheck ||
-      (!showAlternativesUpfront && result.alternatives.length > 0) ||
+      result.alternatives.length > 0 ||
       (result.referenceMatches && result.referenceMatches.length > 0) ||
       (result.nearbyCommissions && result.nearbyCommissions.length > 0) ||
       result.diagnostics
@@ -204,7 +405,6 @@ export function ResultCard({
         </div>
       )}
 
-      {/* Minimal top status & actions */}
       <div className="result-topbar">
         <div className="result-badges">
           <span className={`confidence-pill ${result.confidence}`}>
@@ -238,7 +438,6 @@ export function ResultCard({
         </div>
       </div>
 
-      {/* Single calm honesty notice if needed */}
       {result.uncertainNotice && (
         <div className={`subtle-banner ${result.confidence === 'baja' ? 'low' : 'medium'}`}>
           <AlertTriangle size={15} className="notice-icon" />
@@ -246,7 +445,7 @@ export function ResultCard({
         </div>
       )}
 
-      {/* The 3 Core Answers — clean editorial hierarchy */}
+      {/* The 3 Core Answers */}
       <div className="pillars-grid">
         <article className="pillar-card year-pillar">
           <div className="pillar-head-row">
@@ -301,7 +500,6 @@ export function ResultCard({
         </article>
       </div>
 
-      {/* Quiet inline metadata (Lema, Sección, Premio) */}
       {(result.motto || result.section || result.award) && (
         <dl className="meta-row">
           {result.motto && (
@@ -325,29 +523,8 @@ export function ResultCard({
         </dl>
       )}
 
-      {/* Clean summary directly on surface */}
       {result.summary && <p className="summary-text">{result.summary}</p>}
 
-      {/* Candidates upfront ONLY when confidence is low */}
-      {showAlternativesUpfront && (
-        <div className="sub-section">
-          <h3 className="section-heading">{t.alternativesTitle}</h3>
-          <div className="alternatives-grid">
-            {result.alternatives.map((alt, idx) => (
-              <div key={idx} className="alternative-card">
-                <div className="alternative-head">
-                  <strong>{alt.commission ?? t.unconfirmed}</strong>
-                  {alt.year && <span className="alt-year">{alt.year}</span>}
-                </div>
-                {alt.artist && <div className="alt-artist">{alt.artist}</div>}
-                {alt.reason && <p className="alt-reason">{alt.reason}</p>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Strictly relevant pages for this falla (only when present) */}
       {relatedLinks.length > 0 && (
         <div className="sub-section">
           <h3 className="section-heading">{t.lensMatchesTitle}</h3>
@@ -370,148 +547,115 @@ export function ResultCard({
         </div>
       )}
 
-      {/* Progressive Disclosure: Secondary details & Save action */}
+      {/* Progressive Disclosure Footer */}
       <div className="result-secondary-bar">
-        {hasSecondaryDetails && (
-          <details className="details-disclosure">
-            <summary className="details-summary">
-              <span>{t.detailsToggle}</span>
-              <ChevronDown size={15} className="details-chevron" />
-            </summary>
+        <div className="secondary-inline-actions">
+          {hasSecondaryDetails && (
+            <details className="details-disclosure">
+              <summary className="details-summary">
+                <span>{t.detailsToggle}</span>
+                <ChevronDown size={15} className="details-chevron" />
+              </summary>
 
-            <div className="details-body">
-              {result.catalogCrossCheck && (
-                <div className="crosscheck-inline">
-                  <CheckCircle2 size={14} />
-                  <span>{result.catalogCrossCheck}</span>
-                </div>
-              )}
-
-              {result.visualClues.length > 0 && (
-                <div className="details-block">
-                  <h4>{t.cluesTitle}</h4>
-                  <ul className="clues-list">
-                    {result.visualClues.map((clue, index) => (
-                      <li key={index}>{clue}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {!showAlternativesUpfront && result.alternatives.length > 0 && (
-                <div className="details-block">
-                  <h4>{t.alternativesTitle}</h4>
-                  <div className="alternatives-grid">
-                    {result.alternatives.map((alt, idx) => (
-                      <div key={idx} className="alternative-card">
-                        <div className="alternative-head">
-                          <strong>{alt.commission ?? t.unconfirmed}</strong>
-                          {alt.year && <span className="alt-year">{alt.year}</span>}
-                        </div>
-                        {alt.artist && <div className="alt-artist">{alt.artist}</div>}
-                        {alt.reason && <p className="alt-reason">{alt.reason}</p>}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {result.referenceMatches && result.referenceMatches.length > 0 && (
-                <div className="details-block">
-                  <h4>{t.referenceMatchesTitle}</h4>
-                  <div className="alternatives-grid">
-                    {result.referenceMatches.slice(0, 4).map((ref) => (
-                      <a
-                        key={ref.id}
-                        href={ref.pageUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="ref-match-card"
-                      >
-                        <img src={ref.thumbUrl} alt={ref.title} className="ref-match-thumb" />
-                        <div className="ref-match-info">
-                          <div className="alternative-head">
-                            <strong>{ref.commission ?? ref.title}</strong>
-                            {ref.similarity && <span className="alt-year">{ref.similarity}%</span>}
-                          </div>
-                          <div className="alt-artist">{ref.year ?? '—'}</div>
-                        </div>
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {result.nearbyCommissions && result.nearbyCommissions.length > 0 && (
-                <div className="details-block">
-                  <h4>{t.nearbyCommissionsTitle}</h4>
-                  <div className="alternatives-grid">
-                    {result.nearbyCommissions.slice(0, 4).map((c) => (
-                      <div key={c.id} className="alternative-card">
-                        <div className="alternative-head">
-                          <strong>{c.commission}</strong>
-                          <span className="alt-year">{c.distanceMeters} m</span>
-                        </div>
-                        <div className="alt-artist">
-                          {t.categoryNames[c.category]} · #{c.censoId}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {result.diagnostics && (
-                <div className="diagnostics-inline">
-                  <span>{t.matchSourceLabels[result.matchSource]}</span>
-                  <span>
-                    {t.diagLens}:{' '}
-                    {result.diagnostics.lensStatus === 'ok'
-                      ? result.diagnostics.lensMatchesCount
-                      : result.diagnostics.lensStatus === 'no_matches'
-                        ? t.diagLensNoMatches
-                        : t.diagLensSkipped}
-                  </span>
-                  <span>
-                    {t.diagSearch}:{' '}
-                    {result.diagnostics.geminiSearchUsed ? t.diagSearchOn : t.diagSearchOff}
-                  </span>
-                  <span>
-                    {t.diagLocalBank}: {result.diagnostics.localImagesChecked}
-                  </span>
-                  {result.diagnostics.detectivePassUsed && <span>{t.diagDetective}</span>}
-                  <span>{result.modelUsed}</span>
-                </div>
-              )}
-
-              {(result.matchSource === 'local_archive' ||
-                result.matchSource === 'reference_catalog') &&
-                onForceAiReanalyze &&
-                image && (
-                  <div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={onForceAiReanalyze}
-                      disabled={isAnalyzing}
-                    >
-                      <RefreshCw size={13} className={isAnalyzing ? 'spin' : ''} />
-                      {t.forceAiReanalyze}
-                    </button>
+              <div className="details-body">
+                {result.catalogCrossCheck && (
+                  <div className="crosscheck-inline">
+                    <CheckCircle2 size={14} />
+                    <span>{result.catalogCrossCheck}</span>
                   </div>
                 )}
-            </div>
-          </details>
-        )}
 
-        {canSaveToArchive && (
-          <div className="archive-inline-area">
-            {savedArchive ? (
+                {result.visualClues.length > 0 && (
+                  <div className="details-block">
+                    <h4>{t.cluesTitle}</h4>
+                    <ul className="clues-list">
+                      {result.visualClues.map((clue, index) => (
+                        <li key={index}>{clue}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {result.referenceMatches && result.referenceMatches.length > 0 && (
+                  <div className="details-block">
+                    <h4>{t.referenceMatchesTitle}</h4>
+                    <div className="alternatives-grid">
+                      {result.referenceMatches.slice(0, 4).map((ref) => (
+                        <a
+                          key={ref.id}
+                          href={ref.pageUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="ref-match-card"
+                        >
+                          <img src={ref.thumbUrl} alt={ref.title} className="ref-match-thumb" />
+                          <div className="ref-match-info">
+                            <div className="alternative-head">
+                              <strong>{ref.commission ?? ref.title}</strong>
+                              {ref.similarity && <span className="alt-year">{ref.similarity}%</span>}
+                            </div>
+                            <div className="alt-artist">{ref.year ?? '—'}</div>
+                          </div>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {result.nearbyCommissions && result.nearbyCommissions.length > 0 && (
+                  <div className="details-block">
+                    <h4>{t.nearbyCommissionsTitle}</h4>
+                    <div className="alternatives-grid">
+                      {result.nearbyCommissions.slice(0, 4).map((c) => (
+                        <div key={c.id} className="alternative-card">
+                          <div className="alternative-head">
+                            <strong>{c.commission}</strong>
+                            <span className="alt-year">{c.distanceMeters} m</span>
+                          </div>
+                          <div className="alt-artist">
+                            {t.categoryNames[c.category]} · #{c.censoId}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {result.diagnostics && (
+                  <div className="diagnostics-inline">
+                    <span>{t.matchSourceLabels[result.matchSource]}</span>
+                    <span>
+                      {t.diagLens}:{' '}
+                      {result.diagnostics.lensStatus === 'ok'
+                        ? result.diagnostics.lensMatchesCount
+                        : result.diagnostics.lensStatus === 'no_matches'
+                          ? t.diagLensNoMatches
+                          : t.diagLensSkipped}
+                    </span>
+                    <span>
+                      {t.diagSearch}:{' '}
+                      {result.diagnostics.geminiSearchUsed ? t.diagSearchOn : t.diagSearchOff}
+                    </span>
+                    <span>
+                      {t.diagLocalBank}: {result.diagnostics.localImagesChecked}
+                    </span>
+                    {result.diagnostics.detectivePassUsed && <span>{t.diagDetective}</span>}
+                    <span>{result.modelUsed}</span>
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
+        </div>
+
+        <div className="secondary-utility-row">
+          {canSaveToArchive && !showArchiveForm && (
+            savedArchive ? (
               <span className="archive-saved-ok">
                 <Check size={14} />
                 {t.savedToArchiveDone}
               </span>
-            ) : !showArchiveForm ? (
+            ) : (
               <button
                 type="button"
                 className="text-action-btn"
@@ -520,85 +664,122 @@ export function ResultCard({
                 <BookmarkPlus size={14} />
                 {t.saveToArchiveTitle}
               </button>
-            ) : (
-              <form onSubmit={handleArchiveSubmit} className="archive-edit-form">
-                <p className="archive-form-hint">{t.saveToArchiveSubtitle}</p>
-                <div className="archive-form-grid">
-                  <label>
-                    <span>{t.resultYear}</span>
-                    <input
-                      type="number"
-                      min="1850"
-                      max="2100"
-                      value={editYear}
-                      onChange={(e) => setEditYear(e.target.value)}
-                      placeholder="2024"
-                    />
-                  </label>
-                  <label>
-                    <span>{t.categoryLabel}</span>
-                    <select
-                      value={editCategory}
-                      onChange={(e) => setEditCategory(e.target.value as FallaCategory)}
-                    >
-                      <option value="grande">{t.categoryNames.grande}</option>
-                      <option value="infantil">{t.categoryNames.infantil}</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>{t.resultCommission} *</span>
-                    <input
-                      type="text"
-                      required
-                      value={editCommission}
-                      onChange={(e) => setEditCommission(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    <span>{t.resultArtist}</span>
-                    <input
-                      type="text"
-                      value={editArtist}
-                      onChange={(e) => setEditArtist(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    <span>{t.mottoLabel}</span>
-                    <input
-                      type="text"
-                      value={editMotto}
-                      onChange={(e) => setEditMotto(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    <span>{t.sectionLabel}</span>
-                    <input
-                      type="text"
-                      value={editSection}
-                      onChange={(e) => setEditSection(e.target.value)}
-                    />
-                  </label>
-                </div>
-                {saveError && <p className="archive-error">{saveError}</p>}
-                <div className="archive-form-actions">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setShowArchiveForm(false)}
-                  >
-                    {t.closeLabel}
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn btn-primary btn-sm"
-                    disabled={savingArchive}
-                  >
-                    {t.saveToArchiveButton}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
+            )
+          )}
+
+          {!isExample && image && onKeepSearching && (
+            <button
+              type="button"
+              className="text-action-btn"
+              onClick={() => {
+                if (visualCandidates.length > candidateIdx + 1) {
+                  const cur = visualCandidates[candidateIdx];
+                  if (cur) {
+                    setRejectedInBatch((prev) => [
+                      ...prev,
+                      {
+                        year: cur.year,
+                        artist: cur.artist,
+                        commission: cur.commission,
+                        motto: cur.motto,
+                        referenceImageUrl: cur.referenceImageUrl,
+                      },
+                    ]);
+                  }
+                  setCandidateIdx((prev) => prev + 1);
+                  setConfirmedVisual(false);
+                } else {
+                  onKeepSearching([
+                    {
+                      year: result.year,
+                      artist: result.artist,
+                      commission: result.commission,
+                      motto: result.motto,
+                    },
+                  ]);
+                }
+              }}
+              disabled={isAnalyzing}
+            >
+              <RefreshCw size={13} className={isAnalyzing ? 'spin' : ''} />
+              {t.verifyWrongMatch}
+            </button>
+          )}
+        </div>
+
+        {canSaveToArchive && showArchiveForm && (
+          <form onSubmit={handleArchiveSubmit} className="archive-edit-form">
+            <p className="archive-form-hint">{t.saveToArchiveSubtitle}</p>
+            <div className="archive-form-grid">
+              <label>
+                <span>{t.resultYear}</span>
+                <input
+                  type="number"
+                  min="1850"
+                  max="2100"
+                  value={editYear}
+                  onChange={(e) => setEditYear(e.target.value)}
+                  placeholder="2024"
+                />
+              </label>
+              <label>
+                <span>{t.categoryLabel}</span>
+                <select
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value as FallaCategory)}
+                >
+                  <option value="grande">{t.categoryNames.grande}</option>
+                  <option value="infantil">{t.categoryNames.infantil}</option>
+                </select>
+              </label>
+              <label>
+                <span>{t.resultCommission} *</span>
+                <input
+                  type="text"
+                  required
+                  value={editCommission}
+                  onChange={(e) => setEditCommission(e.target.value)}
+                />
+              </label>
+              <label>
+                <span>{t.resultArtist}</span>
+                <input
+                  type="text"
+                  value={editArtist}
+                  onChange={(e) => setEditArtist(e.target.value)}
+                />
+              </label>
+              <label>
+                <span>{t.mottoLabel}</span>
+                <input
+                  type="text"
+                  value={editMotto}
+                  onChange={(e) => setEditMotto(e.target.value)}
+                />
+              </label>
+              <label>
+                <span>{t.sectionLabel}</span>
+                <input
+                  type="text"
+                  value={editSection}
+                  onChange={(e) => setEditSection(e.target.value)}
+                />
+              </label>
+            </div>
+            {saveError && <p className="archive-error">{saveError}</p>}
+            <div className="archive-form-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowArchiveForm(false)}
+              >
+                {t.closeLabel}
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={savingArchive}>
+                {t.saveToArchiveButton}
+              </button>
+            </div>
+          </form>
         )}
       </div>
     </section>

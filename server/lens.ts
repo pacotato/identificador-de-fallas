@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { findReferencePhotoByMetadata } from './db.js';
 import type { FallaCategory, LensMatch, LensSearchResult } from './types.js';
 
 interface SerpApiUploadResponse {
@@ -31,6 +32,18 @@ interface SerpApiGoogleResponse {
     snippet?: string;
     displayed_link?: string;
     source?: string;
+    thumbnail?: string;
+  }>;
+  error?: string;
+}
+
+interface SerpApiImagesResponse {
+  images_results?: Array<{
+    title?: string;
+    link?: string;
+    original?: string;
+    thumbnail?: string;
+    source?: string;
   }>;
   error?: string;
 }
@@ -57,6 +70,34 @@ const FALLA_RELEVANCE_REGEX =
 const PAGE_FETCH_UA =
   'Mozilla/5.0 (compatible; IdentificadorDeFallas/1.0; +https://github.com/pacotato/identificador-de-fallas)';
 
+/**
+ * Validates that a URL is an http(s) public URL (prevents SSRF against localhost/private networks).
+ */
+export function isSafePublicImageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isSpecialistFallaUrl(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
@@ -80,12 +121,19 @@ export function isFallaRelevantMatch(match: LensMatch): boolean {
 
 export function rankLensMatches(matches: LensMatch[]): LensMatch[] {
   return [...matches].sort((a, b) => {
+    // Exact visual matches come first!
+    const aExact = a.isExactMatch ? 1 : 0;
+    const bExact = b.isExactMatch ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+
     const aSpec = a.isSpecialistSource ? 1 : 0;
     const bSpec = b.isSpecialistSource ? 1 : 0;
     if (aSpec !== bSpec) return bSpec - aSpec;
+
     const aVal = /val[èe]ncia/i.test(`${a.title} ${a.link}`) ? 1 : 0;
     const bVal = /val[èe]ncia/i.test(`${b.title} ${b.link}`) ? 1 : 0;
     if (aVal !== bVal) return bVal - aVal;
+
     const aFalla = FALLA_RELEVANCE_REGEX.test(a.title) ? 1 : 0;
     const bFalla = FALLA_RELEVANCE_REGEX.test(b.title) ? 1 : 0;
     return bFalla - aFalla;
@@ -103,6 +151,27 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code)))
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function extractOgImage(html: string, baseUrl: string): string | null {
+  const patterns = [
+    /<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*content=["']([^"']+)["'][^>]*>/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*>/i,
+  ];
+  for (const re of patterns) {
+    const match = html.match(re);
+    if (match?.[1]) {
+      try {
+        const resolved = new URL(decodeHtmlEntities(match[1]), baseUrl).toString();
+        if (isSafePublicImageUrl(resolved) && !/logo|icon|avatar|favicon|placeholder/i.test(resolved)) {
+          return resolved;
+        }
+      } catch {
+        // ignore invalid url
+      }
+    }
+  }
+  return null;
 }
 
 function extractReadableSnippet(html: string): string | null {
@@ -162,9 +231,12 @@ function extractReadableSnippet(html: string): string | null {
   return combined.slice(0, 650);
 }
 
-async function enrichTopLensMatches(matches: LensMatch[], maxPages = 3): Promise<number> {
+async function enrichTopLensMatches(matches: LensMatch[], maxPages = 4): Promise<number> {
   const candidates = matches
-    .filter((m) => /^https?:\/\//i.test(m.link) && !/\.(jpg|jpeg|png|webp|pdf)(\?|$)/i.test(m.link))
+    .filter(
+      (m) =>
+        isSafePublicImageUrl(m.link) && !/\.(jpg|jpeg|png|webp|pdf)(\?|$)/i.test(m.link)
+    )
     .slice(0, maxPages);
 
   let enriched = 0;
@@ -191,6 +263,10 @@ async function enrichTopLensMatches(matches: LensMatch[], maxPages = 3): Promise
             ? `${match.pageSnippet} — ${snippet}`.slice(0, 720)
             : snippet;
           enriched += 1;
+        }
+        if (!match.thumbnail) {
+          const ogImg = extractOgImage(html, match.link);
+          if (ogImg) match.thumbnail = ogImg;
         }
       } catch {
         // Ignore slow/blocked pages
@@ -221,9 +297,88 @@ async function ensureUnderSerpApiSizeLimit(rawBuffer: Buffer): Promise<Buffer> {
   return shrunk;
 }
 
+async function runLensQuery(
+  apiKey: string,
+  imageId: string,
+  textQuery?: string
+): Promise<{ rawMatches: LensMatch[]; error?: string }> {
+  const searchUrl = new URL('https://serpapi.com/search.json');
+  searchUrl.searchParams.set('engine', 'google_lens');
+  searchUrl.searchParams.set('image_id', imageId);
+  if (textQuery) {
+    searchUrl.searchParams.set('q', textQuery);
+  }
+  searchUrl.searchParams.set('type', 'all');
+  searchUrl.searchParams.set('hl', 'es');
+  searchUrl.searchParams.set('country', 'es');
+  searchUrl.searchParams.set('api_key', apiKey);
+
+  const lensRes = await fetch(searchUrl.toString(), {
+    signal: AbortSignal.timeout(22000),
+  });
+
+  const lensJson = (await lensRes.json().catch(() => ({}))) as SerpApiLensResponse;
+  if (!lensRes.ok || lensJson.error) {
+    return {
+      rawMatches: [],
+      error: lensJson.error || `Error en Google Lens SerpApi (HTTP ${lensRes.status})`,
+    };
+  }
+
+  const rawMatches: LensMatch[] = [];
+  const seen = new Set<string>();
+
+  for (const item of lensJson.knowledge_graph ?? []) {
+    const title = [item.title, item.subtitle].filter(Boolean).join(' — ').trim();
+    const link = item.link?.trim();
+    if (!title || !link || seen.has(link)) continue;
+    seen.add(link);
+    rawMatches.push({
+      title,
+      link,
+      source: 'Google Knowledge Graph',
+      isSpecialistSource: isSpecialistFallaUrl(link),
+    });
+  }
+
+  for (const item of lensJson.exact_matches ?? []) {
+    const title = item.title?.trim();
+    const link = item.link?.trim();
+    if (!title || !link || seen.has(link)) continue;
+    seen.add(link);
+    rawMatches.push({
+      title,
+      link,
+      source: item.source?.trim() || 'Exact match',
+      thumbnail: item.thumbnail?.trim(),
+      isExactMatch: true,
+      isSpecialistSource: isSpecialistFallaUrl(link),
+    });
+  }
+
+  for (const item of lensJson.visual_matches ?? []) {
+    const title = item.title?.trim();
+    const link = item.link?.trim();
+    if (!title || !link || seen.has(link)) continue;
+    seen.add(link);
+    rawMatches.push({
+      title,
+      link,
+      source: item.source?.trim(),
+      thumbnail: item.thumbnail?.trim(),
+      isExactMatch: false,
+      isSpecialistSource: isSpecialistFallaUrl(link),
+    });
+    if (rawMatches.length >= 30) break;
+  }
+
+  return { rawMatches };
+}
+
 /**
- * Runs a Fallas-targeted Google Lens search via SerpApi (passing `q="falla valencia"`!)
- * and strictly filters out generic non-Fallas matches (like airplane/animal Wikipedia pages).
+ * Runs PURE visual Google Lens first (no `q` distortion so exact monument matches rank #1!),
+ * filters strictly to Fallas-relevant pages, and only falls back to multisearch `q="falla valencia"`
+ * if pure visual returns zero Fallas results.
  */
 export async function searchWithSerpApiLens(params: {
   apiKey: string;
@@ -259,79 +414,29 @@ export async function searchWithSerpApiLens(params: {
       };
     }
 
-    const searchUrl = new URL('https://serpapi.com/search.json');
-    searchUrl.searchParams.set('engine', 'google_lens');
-    searchUrl.searchParams.set('image_id', uploadJson.image_id);
-    searchUrl.searchParams.set('q', 'falla valencia');
-    searchUrl.searchParams.set('type', 'all');
-    searchUrl.searchParams.set('hl', 'es');
-    searchUrl.searchParams.set('country', 'es');
-    searchUrl.searchParams.set('api_key', params.apiKey);
-
-    const lensRes = await fetch(searchUrl.toString(), {
-      signal: AbortSignal.timeout(22000),
-    });
-
-    const lensJson = (await lensRes.json().catch(() => ({}))) as SerpApiLensResponse;
-    if (!lensRes.ok || lensJson.error) {
+    // Pass A: Pure visual search (best for exact same falla photo!)
+    const pureRes = await runLensQuery(params.apiKey, uploadJson.image_id);
+    if (pureRes.error) {
       return {
         matches: [],
         status: 'error',
-        errorMessage:
-          lensJson.error || `Error en Google Lens SerpApi (HTTP ${lensRes.status})`,
+        errorMessage: pureRes.error,
         rawCount: 0,
         specialistCount: 0,
         enrichedPages: 0,
       };
     }
 
-    const rawMatches: LensMatch[] = [];
-    const seen = new Set<string>();
+    let fallaOnly = rankLensMatches(pureRes.rawMatches.filter(isFallaRelevantMatch)).slice(0, 10);
 
-    for (const item of lensJson.knowledge_graph ?? []) {
-      const title = [item.title, item.subtitle].filter(Boolean).join(' — ').trim();
-      const link = item.link?.trim();
-      if (!title || !link || seen.has(link)) continue;
-      seen.add(link);
-      rawMatches.push({
-        title,
-        link,
-        source: 'Google Knowledge Graph',
-        isSpecialistSource: isSpecialistFallaUrl(link),
-      });
+    // Pass B: If pure visual returned 0 Fallas matches, try Fallas-scoped multisearch
+    if (fallaOnly.length === 0) {
+      const scopedRes = await runLensQuery(params.apiKey, uploadJson.image_id, 'falla valencia');
+      if (!scopedRes.error) {
+        fallaOnly = rankLensMatches(scopedRes.rawMatches.filter(isFallaRelevantMatch)).slice(0, 8);
+      }
     }
 
-    for (const item of lensJson.exact_matches ?? []) {
-      const title = item.title?.trim();
-      const link = item.link?.trim();
-      if (!title || !link || seen.has(link)) continue;
-      seen.add(link);
-      rawMatches.push({
-        title,
-        link,
-        source: item.source?.trim() || 'Coincidencia exacta',
-        thumbnail: item.thumbnail?.trim(),
-        isSpecialistSource: isSpecialistFallaUrl(link),
-      });
-    }
-
-    for (const item of lensJson.visual_matches ?? []) {
-      const title = item.title?.trim();
-      const link = item.link?.trim();
-      if (!title || !link || seen.has(link)) continue;
-      seen.add(link);
-      rawMatches.push({
-        title,
-        link,
-        source: item.source?.trim(),
-        thumbnail: item.thumbnail?.trim(),
-        isSpecialistSource: isSpecialistFallaUrl(link),
-      });
-      if (rawMatches.length >= 30) break;
-    }
-
-    // Strictly keep ONLY Fallas-relevant matches (discard generic airplane/object noise!)
-    const fallaOnly = rankLensMatches(rawMatches.filter(isFallaRelevantMatch)).slice(0, 10);
     const specialistCount = fallaOnly.filter((m) => m.isSpecialistSource).length;
 
     if (fallaOnly.length === 0) {
@@ -344,7 +449,7 @@ export async function searchWithSerpApiLens(params: {
       };
     }
 
-    const enrichedPages = await enrichTopLensMatches(fallaOnly, 3);
+    const enrichedPages = await enrichTopLensMatches(fallaOnly, 4);
 
     return {
       matches: fallaOnly,
@@ -366,10 +471,7 @@ export async function searchWithSerpApiLens(params: {
 }
 
 /**
- * Automatic Stage-2 Fallas Detective Web Search via SerpApi Google Search:
- * Takes visual motifs extracted by Gemini (e.g. ["Concorde", "avión"]) and searches specifically
- * for Fallas de València articles (Cendra Digital, BDFallas, Distrito Fallas, Fallas.com, prensa),
- * then reads the top 3 matching pages so Pass 2 can verify year, artist & commission with real proof.
+ * Automatic Stage-2 Fallas Detective Web Search via SerpApi Google Search.
  */
 export async function searchFallasWebWithSerpApi(params: {
   apiKey: string;
@@ -416,6 +518,7 @@ export async function searchFallasWebWithSerpApi(params: {
         title,
         link,
         source: item.source?.trim() || item.displayed_link?.trim(),
+        thumbnail: item.thumbnail?.trim(),
         isSpecialistSource: isSpecialistFallaUrl(link),
         pageSnippet: item.snippet?.trim(),
       };
@@ -431,5 +534,198 @@ export async function searchFallasWebWithSerpApi(params: {
     return ranked;
   } catch {
     return [];
+  }
+}
+
+export interface FoundReferencePhoto {
+  imageUrl: string;
+  pageUrl: string | null;
+  sourceLabel: string;
+}
+
+/**
+ * Finds a genuine reference photograph for a proposed falla so we can BOTH:
+ * 1) Visually verify it side-by-side with Gemini (eliminating text-only false positives!)
+ * 2) Show it side-by-side to the user ("¿Es esta falla?")
+ */
+export async function findReferenceImageForFalla(params: {
+  commission?: string | null;
+  year?: number | null;
+  motto?: string | null;
+  artist?: string | null;
+  lensMatches?: LensMatch[];
+  serpApiKey?: string;
+}): Promise<FoundReferencePhoto | null> {
+  // 1) Check already-found Lens/Detective matches that have a thumbnail AND mention this falla
+  const yearStr = params.year ? String(params.year) : null;
+  const commToken = (params.commission ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .find((w) => w.length >= 4 && !['falla', 'plaza', 'placa', 'calle', 'carrer', 'valencia'].includes(w));
+
+  for (const m of params.lensMatches ?? []) {
+    if (!m.thumbnail || !isSafePublicImageUrl(m.thumbnail)) continue;
+    const text = `${m.title} ${m.link} ${m.pageSnippet ?? ''}`
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const yearMatch = !yearStr || text.includes(yearStr);
+    const commMatch = !commToken || text.includes(commToken);
+    if (yearMatch && commMatch) {
+      return {
+        imageUrl: m.thumbnail,
+        pageUrl: m.link,
+        sourceLabel: m.source || 'Google Lens',
+      };
+    }
+  }
+
+  // 2) Check local SQLite catalog (Wikimedia / Flickr / València Bocetos) — instant & 0 API!
+  const localPhoto = findReferencePhotoByMetadata({
+    commission: params.commission,
+    year: params.year,
+    motto: params.motto,
+  });
+  if (localPhoto && isSafePublicImageUrl(localPhoto.imageUrl)) {
+    return localPhoto;
+  }
+
+  // 3) Free Wikimedia Commons search API (0 tokens, no API key)
+  const queryTerms = [
+    'falla',
+    params.commission?.replace(/\(.*?\)/g, '').trim(),
+    params.year ? String(params.year) : null,
+    params.motto,
+  ]
+    .filter((v): v is string => Boolean(v && v.length > 0))
+    .join(' ');
+
+  if (queryTerms.length > 6) {
+    try {
+      const wmUrl = new URL('https://commons.wikimedia.org/w/api.php');
+      wmUrl.searchParams.set('action', 'query');
+      wmUrl.searchParams.set('generator', 'search');
+      wmUrl.searchParams.set('gsrnamespace', '6');
+      wmUrl.searchParams.set('gsrsearch', `${queryTerms} valencia`);
+      wmUrl.searchParams.set('gsrlimit', '4');
+      wmUrl.searchParams.set('prop', 'imageinfo');
+      wmUrl.searchParams.set('iiprop', 'url|mime');
+      wmUrl.searchParams.set('iiurlwidth', '640');
+      wmUrl.searchParams.set('format', 'json');
+
+      const wmRes = await fetch(wmUrl.toString(), {
+        headers: { 'User-Agent': PAGE_FETCH_UA },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (wmRes.ok) {
+        const wmJson = (await wmRes.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                title?: string;
+                imageinfo?: Array<{
+                  thumburl?: string;
+                  url?: string;
+                  descriptionurl?: string;
+                  mime?: string;
+                }>;
+              }
+            >;
+          };
+        };
+        for (const page of Object.values(wmJson.query?.pages ?? {})) {
+          const ii = page.imageinfo?.[0];
+          const imgUrl = ii?.thumburl || ii?.url;
+          if (!imgUrl || !ii?.mime?.startsWith('image/')) continue;
+          const titleLower = (page.title ?? '').toLowerCase();
+          if (yearStr && !titleLower.includes(yearStr)) continue;
+          if (isSafePublicImageUrl(imgUrl)) {
+            return {
+              imageUrl: imgUrl,
+              pageUrl: ii.descriptionurl ?? null,
+              sourceLabel: 'Wikimedia Commons',
+            };
+          }
+        }
+      }
+    } catch {
+      // ignore Wikimedia search timeout
+    }
+  }
+
+  // 4) SerpApi Google Images fallback (finds exact photo of the proposed falla on Cendra/BDFallas/press)
+  if (params.serpApiKey && (params.commission || params.motto)) {
+    const imgQuery = [
+      'falla',
+      params.commission?.replace(/\(.*?\)/g, '').trim(),
+      params.year ? String(params.year) : null,
+      params.motto ? `"${params.motto}"` : null,
+      'valencia',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    try {
+      const searchUrl = new URL('https://serpapi.com/search.json');
+      searchUrl.searchParams.set('engine', 'google_images');
+      searchUrl.searchParams.set('q', imgQuery);
+      searchUrl.searchParams.set('hl', 'es');
+      searchUrl.searchParams.set('gl', 'es');
+      searchUrl.searchParams.set('api_key', params.serpApiKey);
+
+      const res = await fetch(searchUrl.toString(), {
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as SerpApiImagesResponse;
+        for (const item of (json.images_results ?? []).slice(0, 6)) {
+          const imgUrl = item.thumbnail?.trim() || item.original?.trim();
+          if (!imgUrl || !isSafePublicImageUrl(imgUrl)) continue;
+          const combined = `${item.title ?? ''} ${item.link ?? ''}`.toLowerCase();
+          if (/logo|escudo|boceto|mapa/i.test(combined) && !/falla/i.test(combined)) continue;
+          return {
+            imageUrl: imgUrl,
+            pageUrl: item.link?.trim() || null,
+            sourceLabel: item.source?.trim() || 'Google Images',
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Downloads and resizes an external reference image to a lightweight JPEG base64 for 2-image Gemini verification.
+ */
+export async function fetchReferenceImageAsBase64(imageUrl: string): Promise<string | null> {
+  if (!isSafePublicImageUrl(imageUrl)) return null;
+  try {
+    const res = await fetch(imageUrl, {
+      headers: { 'User-Agent': PAGE_FETCH_UA },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') ?? '';
+    if (!ct.startsWith('image/')) return null;
+    const arr = await res.arrayBuffer();
+    if (arr.byteLength < 500 || arr.byteLength > 8 * 1024 * 1024) return null;
+
+    const resized = await sharp(Buffer.from(arr))
+      .rotate()
+      .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 78 })
+      .toBuffer();
+
+    return resized.toString('base64');
+  } catch {
+    return null;
   }
 }

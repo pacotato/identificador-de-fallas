@@ -25,8 +25,17 @@ import {
   searchOfficialCatalog,
   syncValenciaOpenData,
 } from './db.js';
-import { searchFallasWebWithSerpApi, searchWithSerpApiLens } from './lens.js';
-import { identifyWithGemini, ProviderError } from './providers.js';
+import {
+  isSafePublicImageUrl,
+  searchFallasWebWithSerpApi,
+  searchWithSerpApiLens,
+} from './lens.js';
+import {
+  identifyWithGemini,
+  isCandidateRejected,
+  ProviderError,
+  verifyAndAttachVisualCandidates,
+} from './providers.js';
 import type {
   AnalysisDiagnostics,
   ArchivedFalla,
@@ -34,10 +43,13 @@ import type {
   FallaIdentification,
   IdentifyRequest,
   Language,
+  LensMatch,
   LensSearchResult,
   NearbyCommission,
   ReferenceImageRecord,
+  RejectedCandidate,
   ServerConfigResponse,
+  VisualCandidate,
   VisualSignature,
 } from './types.js';
 
@@ -288,6 +300,33 @@ function buildReferenceCatalogIdentification(
     sources: [{ title: match.title, url: match.pageUrl }],
     referenceMatches: allRefMatches,
     nearbyCommissions: nearbyCommissions.length > 0 ? nearbyCommissions : undefined,
+    visualCandidates: allRefMatches.slice(0, 3).map((m, idx): VisualCandidate => ({
+      id: `ref-${idx}-${m.id}`,
+      referenceImageUrl: m.thumbUrl,
+      referencePageUrl: m.pageUrl,
+      referenceSourceLabel:
+        m.source === 'valencia_boceto'
+          ? 'Open Data València'
+          : m.source === 'flickr'
+            ? 'Flickr'
+            : 'Wikimedia Commons',
+      year: m.year,
+      artist: m.artist,
+      commission: m.commission ?? m.title,
+      motto: m.motto,
+      category: m.category,
+      section: m.section,
+      summary: copy.refSummary(sourceLabel, m.similarity ?? similarity),
+      visualClues: [copy.refClue(m.similarity ?? similarity, m.title, sourceLabel)],
+      visualMatchVerdict: (m.similarity ?? 0) >= 91 ? 'same_monument' : 'possible_match',
+      visualMatchScore: m.similarity ?? similarity,
+      fieldCertainty: {
+        year: m.year ? 'probable' : 'desconocido',
+        artist: m.artist ? 'probable' : 'desconocido',
+        commission: m.commission ? 'probable' : 'desconocido',
+      },
+    })),
+    requiresVisualConfirmation: true,
     diagnostics,
     matchSource: 'reference_catalog',
     providerUsed: 'local',
@@ -359,6 +398,45 @@ function buildLocalGpsFallbackIdentification(
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'identificador-de-fallas' });
+});
+
+// Safe image proxy for side-by-side reference photos (prevents hotlink/Referer blocking)
+app.get('/api/image-proxy', async (req, res) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  if (!rawUrl || !isSafePublicImageUrl(rawUrl)) {
+    res.status(400).send('Invalid image URL');
+    return;
+  }
+  try {
+    const upstream = await fetch(rawUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (compatible; IdentificadorDeFallas/1.0; +https://github.com/pacotato/identificador-de-fallas)',
+        Accept: 'image/*,*/*;q=0.8',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!upstream.ok) {
+      res.status(502).send('Upstream image error');
+      return;
+    }
+    const contentType = upstream.headers.get('content-type') ?? '';
+    if (!contentType.startsWith('image/')) {
+      res.status(415).send('Not an image');
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.byteLength > 5 * 1024 * 1024) {
+      res.status(413).send('Image too large');
+      return;
+    }
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buf);
+  } catch {
+    res.status(504).send('Image fetch timeout');
+  }
 });
 
 app.get('/api/config', (_req, res) => {
@@ -561,6 +639,10 @@ app.post('/api/identify', async (req, res) => {
       typeof body.language === 'string' && VALID_LANGUAGES.has(body.language as Language)
         ? (body.language as Language)
         : 'es';
+    const rejectedCandidates: RejectedCandidate[] = Array.isArray(body.rejectedCandidates)
+      ? body.rejectedCandidates.slice(0, 12)
+      : [];
+    const hasRejections = rejectedCandidates.length > 0;
     const dbStats = getDatabaseStats();
     const localImagesChecked = dbStats.archivedCount + dbStats.referenceTotal;
 
@@ -581,9 +663,12 @@ app.post('/api/identify', async (req, res) => {
     let partialArchiveMatches: ArchivedFalla[] = [];
     let referenceMatches: ReferenceImageRecord[] = [];
     if (isValidVisualSignature(body.visualSignature)) {
-      const visualMatches = findVisualArchiveMatches(body.visualSignature, 76, 3);
+      const visualMatches = findVisualArchiveMatches(body.visualSignature, 76, 3).filter(
+        (m) => !isCandidateRejected({ year: m.year, commission: m.commission, motto: m.motto }, rejectedCandidates)
+      );
       if (
         !body.skipLocalMatch &&
+        !hasRejections &&
         visualMatches.length > 0 &&
         (visualMatches[0].similarity ?? 0) >= 89
       ) {
@@ -602,9 +687,16 @@ app.post('/api/identify', async (req, res) => {
       }
       partialArchiveMatches = visualMatches;
 
-      referenceMatches = findReferenceImageMatches(body.visualSignature, 86, 4);
+      referenceMatches = findReferenceImageMatches(body.visualSignature, 86, 4).filter(
+        (m) =>
+          !isCandidateRejected(
+            { year: m.year, commission: m.commission, motto: m.motto, referenceImageUrl: m.thumbUrl },
+            rejectedCandidates
+          )
+      );
       if (
         !body.skipLocalMatch &&
+        !hasRejections &&
         referenceMatches.length > 0 &&
         (referenceMatches[0].similarity ?? 0) >= 92 &&
         referenceMatches[0].commission &&
@@ -728,13 +820,17 @@ app.post('/api/identify', async (req, res) => {
       lensMatches: lensResult.matches,
       referenceMatches,
       partialArchiveMatches,
+      rejectedCandidates,
       diagnosticsBase,
     });
 
+    let allWebMatches: LensMatch[] = [...lensResult.matches];
+
     // Stage 2 Automatic Fallas Detective Pass:
-    // If Pass 1 didn't achieve confirmed high certainty, search our SQLite Historical/Official DB
-    // AND Fallas web portals (via SerpApi Google Search) using the visual motifs Gemini spotted!
+    // If Pass 1 didn't achieve confirmed high certainty (or user rejected prior matches),
+    // search our SQLite Historical/Official DB AND Fallas web portals using visual motifs!
     const allConfirmed =
+      !hasRejections &&
       result.confidence === 'alta' &&
       result.fieldCertainty.year === 'confirmado' &&
       result.fieldCertainty.artist === 'confirmado' &&
@@ -750,9 +846,11 @@ app.post('/api/identify', async (req, res) => {
       ].filter((k) => k.trim().length >= 3);
 
       if (keywords.length > 0) {
-        const catalogKeywordHits = searchCatalogByKeywords(keywords, 8);
+        const catalogKeywordHits = searchCatalogByKeywords(keywords, 8).filter(
+          (h) => !isCandidateRejected({ year: h.year, commission: h.commission, motto: h.motto }, rejectedCandidates)
+        );
         const detectiveWebMatches =
-          serpApiKey && body.useSerpApiLens !== false && lensResult.rawCount < 2
+          serpApiKey && body.useSerpApiLens !== false && (lensResult.rawCount < 2 || hasRejections)
             ? await searchFallasWebWithSerpApi({
                 apiKey: serpApiKey,
                 keywords,
@@ -760,6 +858,8 @@ app.post('/api/identify', async (req, res) => {
                 yearHint: body.exifHints?.year ?? hintYear ?? result.year,
               })
             : [];
+
+        allWebMatches = [...allWebMatches, ...detectiveWebMatches];
 
         if (catalogKeywordHits.length > 0 || detectiveWebMatches.length > 0) {
           const updatedDiagBase = {
@@ -786,6 +886,7 @@ app.post('/api/identify', async (req, res) => {
               catalogKeywordHits,
               referenceMatches,
               partialArchiveMatches,
+              rejectedCandidates,
               diagnosticsBase: updatedDiagBase,
             });
           } catch {
@@ -793,6 +894,23 @@ app.post('/api/identify', async (req, res) => {
           }
         }
       }
+    }
+
+    // Stage 3: Strict 2-Image Visual Verification Gatekeeper!
+    // Fetches real reference photo(s) for proposed candidate(s), compares BOTH images side-by-side
+    // with Gemini to eliminate false positives, and attaches visualCandidates for "¿Es esta falla?".
+    if (result.isFalla) {
+      result = await verifyAndAttachVisualCandidates({
+        result,
+        userImageBase64: cleanBase64,
+        userMimeType: mimeType,
+        apiKey,
+        serpApiKey,
+        model: result.modelUsed || model,
+        language,
+        allLensMatches: allWebMatches,
+        rejectedCandidates,
+      });
     }
 
     res.json(result);

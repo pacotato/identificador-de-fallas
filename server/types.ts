@@ -33,8 +33,42 @@ export interface LensMatch {
   link: string;
   source?: string;
   thumbnail?: string;
+  isExactMatch?: boolean;
   isSpecialistSource?: boolean;
   pageSnippet?: string;
+}
+
+export type VisualMatchVerdict = 'same_monument' | 'possible_match' | 'unverified';
+
+export interface VisualCandidate {
+  id: string;
+  referenceImageUrl: string;
+  referencePageUrl?: string | null;
+  referenceSourceLabel?: string | null;
+  year: number | null;
+  yearRange?: string | null;
+  artist: string | null;
+  commission: string | null;
+  commissionNumber?: string | null;
+  motto?: string | null;
+  category: FallaCategory;
+  section?: string | null;
+  award?: string | null;
+  neighborhood?: string | null;
+  summary: string;
+  visualClues: string[];
+  visualMatchVerdict: VisualMatchVerdict;
+  visualMatchScore: number;
+  visualMatchReason?: string | null;
+  fieldCertainty: FieldCertaintyMap;
+}
+
+export interface RejectedCandidate {
+  year?: number | null;
+  artist?: string | null;
+  commission?: string | null;
+  motto?: string | null;
+  referenceImageUrl?: string | null;
 }
 
 export interface LensSearchResult {
@@ -160,6 +194,7 @@ export interface IdentifyRequest {
   userHint?: string;
   exifHints?: ExifHints;
   visualSignature?: VisualSignature;
+  rejectedCandidates?: RejectedCandidate[];
 }
 
 export interface FallaCandidate {
@@ -207,6 +242,8 @@ export interface FallaIdentification {
   lensMatches?: LensMatch[];
   referenceMatches?: ReferenceImageRecord[];
   nearbyCommissions?: NearbyCommission[];
+  visualCandidates?: VisualCandidate[];
+  requiresVisualConfirmation?: boolean;
   diagnostics?: AnalysisDiagnostics;
   matchSource: MatchSource;
   localArchiveMatchId?: number;
