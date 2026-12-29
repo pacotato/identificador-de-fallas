@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  BookmarkPlus,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -9,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Flag,
   Loader2,
   Maximize2,
   RefreshCw,
@@ -20,8 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  FallaCategory,
   FallaIdentification,
+  GalleryPhoto,
   PreparedImage,
   RejectedCandidate,
   VisualCandidate,
@@ -33,21 +33,15 @@ interface ResultCardProps {
   result: FallaIdentification;
   image: PreparedImage | null;
   isExample?: boolean;
+  isHistoryView?: boolean;
   isAnalyzing?: boolean;
   galleryLoading?: boolean;
   onNewAnalysis: () => void;
   onForceAiReanalyze?: () => void;
   onConfirmCandidate?: (candidate: VisualCandidate) => void;
   onRejectCandidate?: (candidate: VisualCandidate) => void;
+  onRejectGalleryPhoto?: (photo: GalleryPhoto) => void;
   onKeepSearching?: (rejected: RejectedCandidate[]) => void;
-  onSaveToArchive?: (payload: {
-    year: number | null;
-    artist: string | null;
-    commission: string;
-    motto: string | null;
-    category: FallaCategory;
-    section: string | null;
-  }) => Promise<void>;
 }
 
 function toProxiedImageUrl(rawUrl: string): string {
@@ -59,20 +53,17 @@ export function ResultCard({
   result,
   image,
   isExample,
+  isHistoryView,
   isAnalyzing,
   galleryLoading,
   onNewAnalysis,
   onForceAiReanalyze,
   onConfirmCandidate,
   onRejectCandidate,
+  onRejectGalleryPhoto,
   onKeepSearching,
-  onSaveToArchive,
 }: ResultCardProps) {
   const [copied, setCopied] = useState(false);
-  const [showArchiveForm, setShowArchiveForm] = useState(false);
-  const [savingArchive, setSavingArchive] = useState(false);
-  const [savedArchive, setSavedArchive] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Interactive visual confirmation state ("¿Es esta falla?")
   const [candidateIdx, setCandidateIdx] = useState(0);
@@ -82,16 +73,6 @@ export function ResultCard({
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [lightboxFallbackStage, setLightboxFallbackStage] = useState<number>(0);
 
-  const [editYear, setEditYear] = useState(result.year ? String(result.year) : '');
-  const [editArtist, setEditArtist] = useState(result.artist ?? '');
-  const [editCommission, setEditCommission] = useState(result.commission ?? '');
-  const [editMotto, setEditMotto] = useState(result.motto ?? '');
-  const [editSection, setEditSection] = useState(result.section ?? '');
-  const [editCategory, setEditCategory] = useState<FallaCategory>(
-    result.category === 'desconocido' ? 'grande' : result.category
-  );
-
-  // Reset confirmation stepper only when a fresh analysis arrives
   const galleryPhotos = result.confirmedGallery ?? [];
 
   useEffect(() => {
@@ -105,6 +86,14 @@ export function ResultCard({
 
   useEffect(() => {
     if (lightboxIdx === null) return;
+    if (galleryPhotos.length === 0) {
+      setLightboxIdx(null);
+      return;
+    }
+    if (lightboxIdx >= galleryPhotos.length) {
+      setLightboxIdx(galleryPhotos.length - 1);
+      return;
+    }
     setLightboxFallbackStage(0);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -120,18 +109,6 @@ export function ResultCard({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [lightboxIdx, galleryPhotos.length]);
-
-  useEffect(() => {
-    setShowArchiveForm(false);
-    setSavedArchive(false);
-    setSaveError(null);
-    setEditYear(result.year ? String(result.year) : '');
-    setEditArtist(result.artist ?? '');
-    setEditCommission(result.commission ?? '');
-    setEditMotto(result.motto ?? '');
-    setEditSection(result.section ?? '');
-    setEditCategory(result.category === 'desconocido' ? 'grande' : result.category);
-  }, [result]);
 
   if (!result.isFalla) {
     return (
@@ -151,7 +128,7 @@ export function ResultCard({
 
   const visualCandidates = result.visualCandidates ?? [];
   const inConfirmationFlow = Boolean(
-    !isExample && image && visualCandidates.length > 0 && !confirmedVisual
+    !isExample && !isHistoryView && image && visualCandidates.length > 0 && !confirmedVisual
   );
 
   // --- STATE A: Interactive Side-by-Side Visual Verification ("¿Es esta falla?") ---
@@ -306,7 +283,7 @@ export function ResultCard({
         <h2>{t.verifyNoMatchTitle}</h2>
         <p>{t.verifyNoMatchBody}</p>
         <div className="verify-actions-inline">
-          {onForceAiReanalyze && image && (
+          {onForceAiReanalyze && image && !isHistoryView && (
             <button
               type="button"
               className="btn btn-primary"
@@ -376,30 +353,6 @@ export function ResultCard({
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   };
 
-  const handleArchiveSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onSaveToArchive || !editCommission.trim()) return;
-    setSavingArchive(true);
-    setSaveError(null);
-    try {
-      const parsedYear = editYear.trim() ? Number(editYear.trim()) : null;
-      await onSaveToArchive({
-        year: parsedYear && Number.isInteger(parsedYear) ? parsedYear : null,
-        artist: editArtist.trim() || null,
-        commission: editCommission.trim(),
-        motto: editMotto.trim() || null,
-        category: editCategory,
-        section: editSection.trim() || null,
-      });
-      setSavedArchive(true);
-      setShowArchiveForm(false);
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : t.saveErrorFallback);
-    } finally {
-      setSavingArchive(false);
-    }
-  };
-
   const relatedLinks: Array<{ title: string; url: string; source?: string }> = [];
   const seenUrls = new Set<string>();
   for (const m of result.lensMatches ?? []) {
@@ -418,14 +371,7 @@ export function ResultCard({
   const hasSecondaryDetails = Boolean(
     result.visualClues.length > 0 ||
       result.catalogCrossCheck ||
-      result.alternatives.length > 0 ||
-      (result.referenceMatches && result.referenceMatches.length > 0) ||
-      (result.nearbyCommissions && result.nearbyCommissions.length > 0) ||
-      result.diagnostics
-  );
-
-  const canSaveToArchive = Boolean(
-    !isExample && image && onSaveToArchive && result.matchSource !== 'local_archive'
+      (result.nearbyCommissions && result.nearbyCommissions.length > 0)
   );
 
   return (
@@ -630,240 +576,101 @@ export function ResultCard({
       )}
 
       {/* Progressive Disclosure Footer */}
-      <div className="result-secondary-bar">
-        <div className="secondary-inline-actions">
-          {hasSecondaryDetails && (
-            <details className="details-disclosure">
-              <summary className="details-summary">
-                <span>{t.detailsToggle}</span>
-                <ChevronDown size={15} className="details-chevron" />
-              </summary>
+      {(hasSecondaryDetails || (!isExample && !isHistoryView && image && onKeepSearching)) && (
+        <div className="result-secondary-bar">
+          <div className="secondary-inline-actions">
+            {hasSecondaryDetails && (
+              <details className="details-disclosure">
+                <summary className="details-summary">
+                  <span>{t.detailsToggle}</span>
+                  <ChevronDown size={15} className="details-chevron" />
+                </summary>
 
-              <div className="details-body">
-                {result.catalogCrossCheck && (
-                  <div className="crosscheck-inline">
-                    <CheckCircle2 size={14} />
-                    <span>{result.catalogCrossCheck}</span>
-                  </div>
-                )}
+                <div className="details-body">
+                  {result.catalogCrossCheck && (
+                    <div className="crosscheck-inline">
+                      <CheckCircle2 size={14} />
+                      <span>{result.catalogCrossCheck}</span>
+                    </div>
+                  )}
 
-                {result.visualClues.length > 0 && (
-                  <div className="details-block">
-                    <h4>{t.cluesTitle}</h4>
-                    <ul className="clues-list">
-                      {result.visualClues.map((clue, index) => (
-                        <li key={index}>{clue}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                  {result.visualClues.length > 0 && (
+                    <div className="details-block">
+                      <h4>{t.cluesTitle}</h4>
+                      <ul className="clues-list">
+                        {result.visualClues.map((clue, index) => (
+                          <li key={index}>{clue}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
-                {result.referenceMatches && result.referenceMatches.length > 0 && (
-                  <div className="details-block">
-                    <h4>{t.referenceMatchesTitle}</h4>
-                    <div className="alternatives-grid">
-                      {result.referenceMatches.slice(0, 4).map((ref) => (
-                        <a
-                          key={ref.id}
-                          href={ref.pageUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="ref-match-card"
-                        >
-                          <img src={ref.thumbUrl} alt={ref.title} className="ref-match-thumb" />
-                          <div className="ref-match-info">
+                  {result.nearbyCommissions && result.nearbyCommissions.length > 0 && (
+                    <div className="details-block">
+                      <h4>{t.nearbyCommissionsTitle}</h4>
+                      <div className="alternatives-grid">
+                        {result.nearbyCommissions.slice(0, 4).map((c) => (
+                          <div key={c.id} className="alternative-card">
                             <div className="alternative-head">
-                              <strong>{ref.commission ?? ref.title}</strong>
-                              {ref.similarity && <span className="alt-year">{ref.similarity}%</span>}
+                              <strong>{c.commission}</strong>
+                              <span className="alt-year">{c.distanceMeters} m</span>
                             </div>
-                            <div className="alt-artist">{ref.year ?? '—'}</div>
+                            <div className="alt-artist">
+                              {t.categoryNames[c.category]} · #{c.censoId}
+                            </div>
                           </div>
-                        </a>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
+              </details>
+            )}
+          </div>
 
-                {result.nearbyCommissions && result.nearbyCommissions.length > 0 && (
-                  <div className="details-block">
-                    <h4>{t.nearbyCommissionsTitle}</h4>
-                    <div className="alternatives-grid">
-                      {result.nearbyCommissions.slice(0, 4).map((c) => (
-                        <div key={c.id} className="alternative-card">
-                          <div className="alternative-head">
-                            <strong>{c.commission}</strong>
-                            <span className="alt-year">{c.distanceMeters} m</span>
-                          </div>
-                          <div className="alt-artist">
-                            {t.categoryNames[c.category]} · #{c.censoId}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {result.diagnostics && (
-                  <div className="diagnostics-inline">
-                    <span>{t.matchSourceLabels[result.matchSource]}</span>
-                    <span>
-                      {t.diagLens}:{' '}
-                      {result.diagnostics.lensStatus === 'ok'
-                        ? result.diagnostics.lensMatchesCount
-                        : result.diagnostics.lensStatus === 'no_matches'
-                          ? t.diagLensNoMatches
-                          : t.diagLensSkipped}
-                    </span>
-                    <span>
-                      {t.diagSearch}:{' '}
-                      {result.diagnostics.geminiSearchUsed ? t.diagSearchOn : t.diagSearchOff}
-                    </span>
-                    <span>
-                      {t.diagLocalBank}: {result.diagnostics.localImagesChecked}
-                    </span>
-                    {result.diagnostics.detectivePassUsed && <span>{t.diagDetective}</span>}
-                    <span>{result.modelUsed}</span>
-                  </div>
-                )}
-              </div>
-            </details>
-          )}
-        </div>
-
-        <div className="secondary-utility-row">
-          {canSaveToArchive && !showArchiveForm && (
-            savedArchive ? (
-              <span className="archive-saved-ok">
-                <Check size={14} />
-                {t.savedToArchiveDone}
-              </span>
-            ) : (
+          {!isExample && !isHistoryView && image && onKeepSearching && (
+            <div className="secondary-utility-row">
               <button
                 type="button"
                 className="text-action-btn"
-                onClick={() => setShowArchiveForm(true)}
-              >
-                <BookmarkPlus size={14} />
-                {t.saveToArchiveTitle}
-              </button>
-            )
-          )}
-
-          {!isExample && image && onKeepSearching && (
-            <button
-              type="button"
-              className="text-action-btn"
-              onClick={() => {
-                if (visualCandidates.length > candidateIdx + 1) {
-                  const cur = visualCandidates[candidateIdx];
-                  if (cur) {
-                    setRejectedInBatch((prev) => [
-                      ...prev,
+                onClick={() => {
+                  if (visualCandidates.length > candidateIdx + 1) {
+                    const cur = visualCandidates[candidateIdx];
+                    if (cur) {
+                      onRejectCandidate?.(cur);
+                      setRejectedInBatch((prev) => [
+                        ...prev,
+                        {
+                          year: cur.year,
+                          artist: cur.artist,
+                          commission: cur.commission,
+                          motto: cur.motto,
+                          referenceImageUrl: cur.referenceImageUrl,
+                        },
+                      ]);
+                    }
+                    setCandidateIdx((prev) => prev + 1);
+                    setConfirmedVisual(false);
+                  } else {
+                    onKeepSearching([
                       {
-                        year: cur.year,
-                        artist: cur.artist,
-                        commission: cur.commission,
-                        motto: cur.motto,
-                        referenceImageUrl: cur.referenceImageUrl,
+                        year: result.year,
+                        artist: result.artist,
+                        commission: result.commission,
+                        motto: result.motto,
                       },
                     ]);
                   }
-                  setCandidateIdx((prev) => prev + 1);
-                  setConfirmedVisual(false);
-                } else {
-                  onKeepSearching([
-                    {
-                      year: result.year,
-                      artist: result.artist,
-                      commission: result.commission,
-                      motto: result.motto,
-                    },
-                  ]);
-                }
-              }}
-              disabled={isAnalyzing}
-            >
-              <RefreshCw size={13} className={isAnalyzing ? 'spin' : ''} />
-              {t.verifyWrongMatch}
-            </button>
+                }}
+                disabled={isAnalyzing}
+              >
+                <RefreshCw size={13} className={isAnalyzing ? 'spin' : ''} />
+                {t.verifyWrongMatch}
+              </button>
+            </div>
           )}
         </div>
-
-        {canSaveToArchive && showArchiveForm && (
-          <form onSubmit={handleArchiveSubmit} className="archive-edit-form">
-            <p className="archive-form-hint">{t.saveToArchiveSubtitle}</p>
-            <div className="archive-form-grid">
-              <label>
-                <span>{t.resultYear}</span>
-                <input
-                  type="number"
-                  min="1850"
-                  max="2100"
-                  value={editYear}
-                  onChange={(e) => setEditYear(e.target.value)}
-                  placeholder="2024"
-                />
-              </label>
-              <label>
-                <span>{t.categoryLabel}</span>
-                <select
-                  value={editCategory}
-                  onChange={(e) => setEditCategory(e.target.value as FallaCategory)}
-                >
-                  <option value="grande">{t.categoryNames.grande}</option>
-                  <option value="infantil">{t.categoryNames.infantil}</option>
-                </select>
-              </label>
-              <label>
-                <span>{t.resultCommission} *</span>
-                <input
-                  type="text"
-                  required
-                  value={editCommission}
-                  onChange={(e) => setEditCommission(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>{t.resultArtist}</span>
-                <input
-                  type="text"
-                  value={editArtist}
-                  onChange={(e) => setEditArtist(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>{t.mottoLabel}</span>
-                <input
-                  type="text"
-                  value={editMotto}
-                  onChange={(e) => setEditMotto(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>{t.sectionLabel}</span>
-                <input
-                  type="text"
-                  value={editSection}
-                  onChange={(e) => setEditSection(e.target.value)}
-                />
-              </label>
-            </div>
-            {saveError && <p className="archive-error">{saveError}</p>}
-            <div className="archive-form-actions">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setShowArchiveForm(false)}
-              >
-                {t.closeLabel}
-              </button>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={savingArchive}>
-                {t.saveToArchiveButton}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
+      )}
 
       {lightboxIdx !== null && galleryPhotos[lightboxIdx] && (() => {
         const activePhoto = galleryPhotos[lightboxIdx];
@@ -876,6 +683,16 @@ export function ResultCard({
               : lightboxFallbackStage === 2
                 ? toProxiedImageUrl(activePhoto.imageUrl)
                 : activePhoto.imageUrl;
+
+        const handleFlagGalleryPhoto = () => {
+          onRejectGalleryPhoto?.(activePhoto);
+          if (galleryPhotos.length <= 1) {
+            setLightboxIdx(null);
+          } else if (lightboxIdx >= galleryPhotos.length - 1) {
+            setLightboxIdx(galleryPhotos.length - 2);
+          }
+          setLightboxFallbackStage(0);
+        };
 
         return (
           <div
@@ -940,20 +757,32 @@ export function ResultCard({
                     </strong>
                   )}
                   {activePhoto.isSketch && (
-                    <span className="mini-tag accent">{t.sketchTag}</span>
+                    <span className="mini-tag sketch">{t.sketchTag}</span>
                   )}
-                  {activePhoto.title ?? activePhoto.sourceLabel ?? ''}
+                  <span>{activePhoto.title ?? activePhoto.sourceLabel ?? ''}</span>
                 </span>
-                {activePhoto.pageUrl && (
-                  <a
-                    href={activePhoto.pageUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="verify-source-link"
-                  >
-                    {t.verifyOpenSource} <ExternalLink size={12} />
-                  </a>
-                )}
+                <div className="lightbox-actions">
+                  {!isExample && onRejectGalleryPhoto && (
+                    <button
+                      type="button"
+                      className="lightbox-reject-btn"
+                      onClick={handleFlagGalleryPhoto}
+                    >
+                      <Flag size={12} />
+                      <span>{t.rejectGalleryPhoto}</span>
+                    </button>
+                  )}
+                  {activePhoto.pageUrl && (
+                    <a
+                      href={activePhoto.pageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="verify-source-link"
+                    >
+                      {t.verifyOpenSource} <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
               </div>
             </div>
           </div>

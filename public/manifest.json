@@ -1,0 +1,16 @@
+{
+  "name": "Identificador de Fallas · València",
+  "short_name": "Fallas València",
+  "description": "Sube una foto de una falla de València y descubre el año, el artista fallero y la comisión fallera.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf6f0",
+  "theme_color": "#b52d1d",
+  "icons": [
+    {
+      "src": "/pacotato.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
+}

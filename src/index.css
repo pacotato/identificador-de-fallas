@@ -2448,3 +2448,87 @@ select {
   flex-shrink: 0;
   line-height: 0;
 }
+
+.catalog-thumb-btn {
+  position: relative;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  line-height: 0;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.catalog-thumb-zoom {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: rgba(16, 20, 28, 0.68);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.catalog-thumb-btn:hover .catalog-thumb-zoom,
+.catalog-thumb-btn:focus-visible .catalog-thumb-zoom {
+  opacity: 1;
+}
+
+.catalog-lightbox-layer {
+  z-index: 80;
+}
+
+.lightbox-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.lightbox-reject-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(185, 28, 28, 0.28);
+  background: #fef2f2;
+  color: #b91c1c;
+  font-family: inherit;
+  font-size: 0.77rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.lightbox-reject-btn:hover {
+  background: #fee2e2;
+  border-color: rgba(185, 28, 28, 0.5);
+  color: #991b1b;
+}
+
+@media (max-width: 600px) {
+  .lightbox-caption {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .lightbox-caption-text {
+    max-width: 100%;
+  }
+
+  .lightbox-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

@@ -4,6 +4,7 @@ import {
   ExternalLink,
   History,
   Image as ImageIcon,
+  Maximize2,
   Search,
   X,
 } from 'lucide-react';
@@ -24,6 +25,10 @@ interface DatabaseDrawerProps {
   onClose: () => void;
 }
 
+function toProxiedUrl(rawUrl: string): string {
+  return `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
+}
+
 export function DatabaseDrawer({
   open,
   t,
@@ -38,6 +43,12 @@ export function DatabaseDrawer({
   const [historical, setHistorical] = useState<HistoricalFallaRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fallbackDirect, setFallbackDirect] = useState<Record<string, boolean>>({});
+  const [lightboxRef, setLightboxRef] = useState<{
+    ref: ReferenceImageRecord;
+    isSketch: boolean;
+  } | null>(null);
+  const [lightboxDirect, setLightboxDirect] = useState(false);
   const latestReqRef = useRef(0);
 
   // Debounce user typing (260ms) so rapid keystrokes never fire overlapping searches
@@ -54,7 +65,10 @@ export function DatabaseDrawer({
   }, [query]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setLightboxRef(null);
+      return;
+    }
 
     const controller = new AbortController();
     const reqId = ++latestReqRef.current;
@@ -111,11 +125,17 @@ export function DatabaseDrawer({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (lightboxRef) {
+          setLightboxRef(null);
+        } else {
+          onClose();
+        }
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, lightboxRef, onClose]);
 
   if (!open) return null;
 
@@ -179,23 +199,37 @@ export function DatabaseDrawer({
                     const isSketch =
                       ref.source === 'valencia_boceto' ||
                       /\bbocet|esb[oó]s/i.test(`${ref.title} ${ref.thumbUrl}`);
+                    const thumbSrc = fallbackDirect[ref.id]
+                      ? ref.thumbUrl
+                      : toProxiedUrl(ref.thumbUrl);
                     return (
                       <li key={ref.id} className="history-item">
                         <div className="history-item-main static-row">
-                          <a
-                            href={ref.pageUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="history-thumb-link"
-                            title={isSketch ? t.dbViewSketch : t.dbViewSource}
+                          <button
+                            type="button"
+                            className="catalog-thumb-btn"
+                            onClick={() => {
+                              setLightboxDirect(false);
+                              setLightboxRef({ ref, isSketch });
+                            }}
+                            title={ref.commission ?? ref.title}
                           >
                             <img
-                              src={ref.thumbUrl}
+                              src={thumbSrc}
                               alt={ref.commission ?? ref.title}
                               className="history-thumb"
                               loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onError={() => {
+                                if (!fallbackDirect[ref.id]) {
+                                  setFallbackDirect((prev) => ({ ...prev, [ref.id]: true }));
+                                }
+                              }}
                             />
-                          </a>
+                            <span className="catalog-thumb-zoom" aria-hidden="true">
+                              <Maximize2 size={10} />
+                            </span>
+                          </button>
                           <div className="history-meta">
                             <div className="history-top-row">
                               <span className="history-year">{ref.year ?? '—'}</span>
@@ -274,6 +308,69 @@ export function DatabaseDrawer({
           )}
         </div>
       </aside>
+
+      {lightboxRef && (
+        <div
+          className="overlay-backdrop lightbox-backdrop catalog-lightbox-layer"
+          onClick={(e) => {
+            e.stopPropagation();
+            setLightboxRef(null);
+          }}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-close-btn lightbox-close"
+              onClick={() => setLightboxRef(null)}
+              aria-label={t.closeLabel}
+            >
+              <X size={17} />
+            </button>
+
+            <div className="lightbox-stage">
+              <img
+                src={
+                  lightboxDirect
+                    ? lightboxRef.ref.thumbUrl
+                    : toProxiedUrl(lightboxRef.ref.thumbUrl)
+                }
+                alt={lightboxRef.ref.commission ?? lightboxRef.ref.title}
+                className="lightbox-img"
+                referrerPolicy="no-referrer"
+                onError={() => {
+                  if (!lightboxDirect) setLightboxDirect(true);
+                }}
+              />
+            </div>
+
+            <div className="lightbox-caption">
+              <span className="lightbox-caption-text">
+                {lightboxRef.ref.year && (
+                  <strong className="lightbox-counter">{lightboxRef.ref.year}</strong>
+                )}
+                {lightboxRef.isSketch && (
+                  <span className="mini-tag sketch">{t.sketchTag}</span>
+                )}
+                <span>
+                  {lightboxRef.ref.commission ?? lightboxRef.ref.title}
+                  {lightboxRef.ref.artist ? ` · ${lightboxRef.ref.artist}` : ''}
+                </span>
+              </span>
+              <a
+                href={lightboxRef.ref.pageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="verify-source-link"
+              >
+                {lightboxRef.isSketch ? t.dbViewSketch : t.dbViewSource}{' '}
+                <ExternalLink size={12} />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

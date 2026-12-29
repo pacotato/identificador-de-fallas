@@ -1,10 +1,4 @@
-import type {
-  ConfidenceLevel,
-  FallaCategory,
-  FieldCertainty,
-  Language,
-  MatchSource,
-} from './types';
+import type { ConfidenceLevel, FallaCategory, FieldCertainty, Language } from './types';
 
 export interface LanguageOption {
   code: Language;
@@ -30,18 +24,16 @@ export interface Translations {
   heroDescription: string;
   database: string;
   history: string;
-  settings: string;
-  apiMissing: string;
   dropTitle: string;
   dropSubtitle: string;
   chooseFile: string;
   takePhoto: string;
   changePhoto: string;
   uploadAnotherPhoto: string;
+  uploadOwnPhoto: string;
   reanalyzeWithNewHint: string;
   pasteAnotherHint: string;
   clearPhoto: string;
-  exifDetected: string;
   exifToggleLabel: string;
   exifGpsLabel: string;
   optionalHintLabel: string;
@@ -50,38 +42,22 @@ export interface Translations {
   analyzingButton: string;
   analyzingSteps: string[];
   sampleSectionTitle: string;
-  missingKeyBannerTitle: string;
-  missingKeyBannerBody: string;
-  openSettings: string;
   resultYear: string;
   resultArtist: string;
   resultCommission: string;
   unconfirmed: string;
   censusPrefix: string;
   mottoLabel: string;
-  categoryLabel: string;
   sectionLabel: string;
   awardLabel: string;
-  neighborhoodLabel: string;
-  summaryTitle: string;
   cluesTitle: string;
-  alternativesTitle: string;
-  sourcesTitle: string;
   lensMatchesTitle: string;
-  referenceMatchesTitle: string;
   nearbyCommissionsTitle: string;
   detailsToggle: string;
-  specialistTag: string;
   copyCard: string;
   copiedCard: string;
   shareCard: string;
   newAnalysis: string;
-  forceAiReanalyze: string;
-  saveToArchiveTitle: string;
-  saveToArchiveSubtitle: string;
-  saveToArchiveButton: string;
-  savedToArchiveDone: string;
-  saveErrorFallback: string;
   notFallaTitle: string;
   notFallaFallback: string;
   historyTitle: string;
@@ -92,56 +68,21 @@ export interface Translations {
   dbTitle: string;
   dbStatImages: string;
   dbStatRecords: string;
-  dbTabReferences: string;
-  dbTabArchive: string;
-  dbTabCatalog: string;
-  dbSyncButton: string;
-  dbSyncing: string;
   dbLoading: string;
   dbLoadError: string;
-  dbIndexingDefaultMsg: string;
   dbViewSource: string;
   dbViewSketch: string;
   dbHistoricalTitle: string;
-  dbOfficialTitle: string;
   dbReferencesEmpty: string;
-  dbReferencesSearchPlaceholder: string;
-  dbArchiveEmpty: string;
   dbCatalogSearchPlaceholder: string;
   dbCatalogEmpty: string;
-  settingsTitle: string;
-  settingsGeminiTitle: string;
-  settingsGeminiDesc: string;
-  settingsModel: string;
-  settingsGrounding: string;
-  settingsGroundingHelp: string;
-  settingsSerpApiTitle: string;
-  settingsSerpApiHelp: string;
-  settingsSerpApiToggle: string;
-  settingsApiKey: string;
-  settingsApiKeyServerOk: string;
-  settingsApiKeyPlaceholder: string;
-  settingsApiKeyHelp: string;
-  settingsExifDefault: string;
-  settingsSave: string;
-  settingsClose: string;
-  diagLens: string;
-  diagLensNoMatches: string;
-  diagLensSkipped: string;
-  diagSearch: string;
-  diagSearchOn: string;
-  diagSearchOff: string;
-  diagLocalBank: string;
-  diagGps: string;
-  diagNoGps: string;
-  diagDetective: string;
   categoryNames: Record<FallaCategory, string>;
   confidenceNames: Record<ConfidenceLevel, string>;
   certaintyLabels: Record<FieldCertainty, string>;
-  matchSourceLabels: Record<MatchSource, string>;
   exampleNotice: string;
   imageProcessError: string;
   serverConnectError: string;
+  serviceUnavailableError: string;
   verifyTitle: string;
   verifySubtitle: string;
   verifyYourPhoto: string;
@@ -157,12 +98,11 @@ export interface Translations {
   verifyNoMatchBody: string;
   galleryTitle: string;
   galleryLoading: string;
+  rejectGalleryPhoto: string;
   sketchTag: string;
   errorHighDemand: string;
   errorRateLimit: string;
-  errorInvalidApiKey: string;
   errorEmptyResponse: string;
-  errorMissingApiKey: string;
   retryButton: string;
   aboutTrigger: string;
   aboutCreatedBy: string;
@@ -185,18 +125,16 @@ const ES: Translations = {
   heroDescription: 'Sube una foto y obtén el año, el artista fallero y la comisión.',
   database: 'Catálogo',
   history: 'Historial',
-  settings: 'Ajustes',
-  apiMissing: 'Configurar API',
   dropTitle: 'Arrastra una foto de una falla',
   dropSubtitle: 'JPG, PNG o WEBP · También puedes pegar con Ctrl+V',
   chooseFile: 'Elegir foto',
   takePhoto: 'Cámara',
   changePhoto: 'Cambiar',
   uploadAnotherPhoto: 'Subir otra foto',
+  uploadOwnPhoto: 'Subir mi foto',
   reanalyzeWithNewHint: 'Reanalizar',
   pasteAnotherHint: 'O pega otra foto con Ctrl+V',
   clearPhoto: 'Quitar',
-  exifDetected: 'Datos de la foto',
   exifToggleLabel: 'Usar fecha y GPS de la foto',
   exifGpsLabel: 'GPS',
   optionalHintLabel: '¿Recuerdas algún detalle? (opcional)',
@@ -207,41 +145,25 @@ const ES: Translations = {
     'Buscando coincidencias visuales…',
     'Contrastando con archivos falleros…',
     'Verificando año, artista y comisión…',
+    'El servidor gratuito puede tardar unos segundos al arrancar…',
   ],
   sampleSectionTitle: 'O prueba con un ejemplo',
-  missingKeyBannerTitle: 'Falta la clave gratuita de Gemini',
-  missingKeyBannerBody:
-    'Añade tu clave de Google AI Studio en Ajustes para activar el reconocimiento visual.',
-  openSettings: 'Abrir Ajustes',
   resultYear: 'Año',
   resultArtist: 'Artista fallero',
   resultCommission: 'Comisión fallera',
   unconfirmed: 'Sin confirmar',
   censusPrefix: 'Censo nº',
   mottoLabel: 'Lema',
-  categoryLabel: 'Modalidad',
   sectionLabel: 'Sección',
   awardLabel: 'Premio',
-  neighborhoodLabel: 'Barrio',
-  summaryTitle: 'Resumen',
   cluesTitle: 'Pistas observadas',
-  alternativesTitle: 'Posibles candidatas',
-  sourcesTitle: 'Fuentes',
   lensMatchesTitle: 'Páginas relacionadas',
-  referenceMatchesTitle: 'Imágenes similares en catálogo',
   nearbyCommissionsTitle: 'Comisiones cercanas por GPS',
   detailsToggle: 'Detalles del análisis',
-  specialistTag: 'Portal fallero',
   copyCard: 'Copiar',
   copiedCard: 'Copiado',
   shareCard: 'Compartir',
   newAnalysis: 'Nueva foto',
-  forceAiReanalyze: 'Reanalizar con IA',
-  saveToArchiveTitle: 'Guardar o corregir ficha',
-  saveToArchiveSubtitle: 'Guarda los datos verificados para reconocer esta falla al instante.',
-  saveToArchiveButton: 'Guardar ficha',
-  savedToArchiveDone: 'Ficha guardada en tu archivo',
-  saveErrorFallback: 'No se pudo guardar en el archivo.',
   notFallaTitle: 'No parece ser una falla',
   notFallaFallback: 'No hemos reconocido un monumento fallero en esta fotografía.',
   historyTitle: 'Historial',
@@ -252,49 +174,14 @@ const ES: Translations = {
   dbTitle: 'Catálogo de Fallas',
   dbStatImages: 'Imágenes',
   dbStatRecords: 'Fichas',
-  dbTabReferences: 'Imágenes',
-  dbTabArchive: 'Mi Archivo',
-  dbTabCatalog: 'Catálogo',
-  dbSyncButton: 'Actualizar',
-  dbSyncing: 'Actualizando…',
   dbLoading: 'Cargando…',
   dbLoadError: 'No se pudo cargar el catálogo.',
-  dbIndexingDefaultMsg: 'Indexando imágenes…',
   dbViewSource: 'Ver fuente',
   dbViewSketch: 'Ver boceto',
   dbHistoricalTitle: 'Histórico (1887–2026)',
-  dbOfficialTitle: 'Open Data València',
   dbReferencesEmpty: 'Aún no hay imágenes indexadas.',
-  dbReferencesSearchPlaceholder: 'Buscar por comisión, año o título…',
-  dbArchiveEmpty: 'Aún no has guardado ninguna ficha verificada.',
-  dbCatalogSearchPlaceholder: 'Buscar comisión, artista, lema o sección…',
+  dbCatalogSearchPlaceholder: 'Buscar comisión, artista, lema o año…',
   dbCatalogEmpty: 'No se encontraron resultados.',
-  settingsTitle: 'Ajustes',
-  settingsGeminiTitle: 'Google Gemini (gratuito)',
-  settingsGeminiDesc: 'Google AI Studio sin tarjeta, con búsqueda web opcional.',
-  settingsModel: 'Modelo',
-  settingsGrounding: 'Búsqueda web (Google Search)',
-  settingsGroundingHelp: 'Contrasta comisiones, lemas y artistas en internet.',
-  settingsSerpApiTitle: 'Google Lens · SerpApi (opcional)',
-  settingsSerpApiHelp: 'Plan gratuito de 250 búsquedas/mes en serpapi.com.',
-  settingsSerpApiToggle: 'Usar Google Lens cuando haya clave',
-  settingsApiKey: 'Clave API (opcional si el servidor ya tiene una)',
-  settingsApiKeyServerOk: 'Configurada en el servidor. Puedes dejarlo vacío.',
-  settingsApiKeyPlaceholder: 'Pega aquí tu API key…',
-  settingsApiKeyHelp: 'Se guarda solo en tu navegador.',
-  settingsExifDefault: 'Usar fecha y GPS de la foto por defecto',
-  settingsSave: 'Guardar',
-  settingsClose: 'Cerrar',
-  diagLens: 'Google Lens',
-  diagLensNoMatches: 'sin resultados',
-  diagLensSkipped: 'no usado',
-  diagSearch: 'Google Search',
-  diagSearchOn: 'activo',
-  diagSearchOff: 'inactivo',
-  diagLocalBank: 'Catálogo local',
-  diagGps: 'GPS',
-  diagNoGps: 'sin GPS',
-  diagDetective: 'Búsqueda por motivo',
   categoryNames: {
     grande: 'Falla Grande',
     infantil: 'Falla Infantil',
@@ -310,17 +197,11 @@ const ES: Translations = {
     probable: 'Posible',
     desconocido: 'Sin confirmar',
   },
-  matchSourceLabels: {
-    local_archive: 'Archivo local',
-    reference_catalog: 'Catálogo visual',
-    ai_with_lens: 'Google Lens + IA',
-    ai_with_opendata: 'GPS + IA',
-    ai_vision: 'Visión IA',
-    local_gps_only: 'GPS Open Data',
-  },
   exampleNotice: 'Ficha de ejemplo · Sube una foto real para analizar tu propia falla.',
   imageProcessError: 'No se pudo procesar la imagen seleccionada.',
   serverConnectError: 'Error al conectar con el servidor.',
+  serviceUnavailableError:
+    'El servicio de reconocimiento no está disponible en este momento. Inténtalo de nuevo en unos minutos.',
   verifyTitle: '¿Es esta falla?',
   verifySubtitle: 'Compara tu foto con la falla encontrada antes de ver los datos.',
   verifyYourPhoto: 'Tu foto',
@@ -338,17 +219,14 @@ const ES: Translations = {
     'No hay ninguna foto coincidente para confirmar este monumento con seguridad. Prueba añadiendo una pista (barrio, año aproximado o modalidad).',
   galleryTitle: 'Fotos de esta falla',
   galleryLoading: 'Buscando más fotos…',
+  rejectGalleryPhoto: 'No es esta falla',
   sketchTag: 'Boceto',
   errorHighDemand:
     'El servicio de IA está teniendo mucha demanda en este momento. Es temporal; inténtalo de nuevo en unos segundos.',
   errorRateLimit:
     'Se ha alcanzado el límite temporal de peticiones. Espera unos segundos e inténtalo de nuevo.',
-  errorInvalidApiKey:
-    'La clave API de Gemini no es válida o no tiene permisos. Revísala en Ajustes.',
   errorEmptyResponse:
     'No se pudo obtener un análisis para esta imagen. Prueba de nuevo o con otra foto.',
-  errorMissingApiKey:
-    'Falta configurar la clave API de Gemini en Ajustes para analizar imágenes.',
   retryButton: 'Volver a intentarlo',
   aboutTrigger: 'pacotato · Acerca de',
   aboutCreatedBy: 'Creado por',
@@ -372,18 +250,16 @@ const VA: Translations = {
   heroDescription: 'Puja una foto i obtín l’any, l’artista faller i la comissió.',
   database: 'Catàleg',
   history: 'Historial',
-  settings: 'Ajustos',
-  apiMissing: 'Configurar API',
   dropTitle: 'Arrossega una foto d’una falla',
   dropSubtitle: 'JPG, PNG o WEBP · També pots apegar amb Ctrl+V',
   chooseFile: 'Triar foto',
   takePhoto: 'Càmera',
   changePhoto: 'Canviar',
   uploadAnotherPhoto: 'Pujar altra foto',
+  uploadOwnPhoto: 'Pujar la meua foto',
   reanalyzeWithNewHint: 'Reanalitzar',
   pasteAnotherHint: 'O apega altra foto amb Ctrl+V',
   clearPhoto: 'Llevar',
-  exifDetected: 'Dades de la foto',
   exifToggleLabel: 'Usar data i GPS de la foto',
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Recordes algun detall? (opcional)',
@@ -394,41 +270,25 @@ const VA: Translations = {
     'Buscant coincidències visuals…',
     'Contrastant amb arxius fallers…',
     'Verificant any, artista i comissió…',
+    'El servidor gratuït pot tardar uns segons en arrancar…',
   ],
   sampleSectionTitle: 'O prova amb un exemple',
-  missingKeyBannerTitle: 'Falta la clau gratuïta de Gemini',
-  missingKeyBannerBody:
-    'Afig la teua clau de Google AI Studio en Ajustos per a activar el reconeixement visual.',
-  openSettings: 'Obrir Ajustos',
   resultYear: 'Any',
   resultArtist: 'Artista faller',
   resultCommission: 'Comissió fallera',
   unconfirmed: 'Sense confirmar',
   censusPrefix: 'Cens núm.',
   mottoLabel: 'Lema',
-  categoryLabel: 'Modalitat',
   sectionLabel: 'Secció',
   awardLabel: 'Premi',
-  neighborhoodLabel: 'Barri',
-  summaryTitle: 'Resum',
   cluesTitle: 'Pistes observades',
-  alternativesTitle: 'Possibles candidates',
-  sourcesTitle: 'Fonts',
   lensMatchesTitle: 'Pàgines relacionades',
-  referenceMatchesTitle: 'Imatges similars al catàleg',
   nearbyCommissionsTitle: 'Comissions pròximes per GPS',
   detailsToggle: 'Detalls de l’anàlisi',
-  specialistTag: 'Portal faller',
   copyCard: 'Copiar',
   copiedCard: 'Copiat',
   shareCard: 'Compartir',
   newAnalysis: 'Nova foto',
-  forceAiReanalyze: 'Reanalitzar amb IA',
-  saveToArchiveTitle: 'Guardar o corregir fitxa',
-  saveToArchiveSubtitle: 'Guarda les dades verificades per a reconéixer esta falla a l’instant.',
-  saveToArchiveButton: 'Guardar fitxa',
-  savedToArchiveDone: 'Fitxa guardada al teu arxiu',
-  saveErrorFallback: 'No s’ha pogut guardar a l’arxiu.',
   notFallaTitle: 'No pareix ser una falla',
   notFallaFallback: 'No hem reconegut cap monument faller en esta fotografia.',
   historyTitle: 'Historial',
@@ -439,49 +299,14 @@ const VA: Translations = {
   dbTitle: 'Catàleg de Falles',
   dbStatImages: 'Imatges',
   dbStatRecords: 'Fitxes',
-  dbTabReferences: 'Imatges',
-  dbTabArchive: 'El meu Arxiu',
-  dbTabCatalog: 'Catàleg',
-  dbSyncButton: 'Actualitzar',
-  dbSyncing: 'Actualitzant…',
   dbLoading: 'Carregant…',
   dbLoadError: 'No s’ha pogut carregar el catàleg.',
-  dbIndexingDefaultMsg: 'Indexant imatges…',
   dbViewSource: 'Vore font',
   dbViewSketch: 'Vore esbós',
   dbHistoricalTitle: 'Històric (1887–2026)',
-  dbOfficialTitle: 'Open Data València',
   dbReferencesEmpty: 'Encara no hi ha imatges indexades.',
-  dbReferencesSearchPlaceholder: 'Buscar per comissió, any o títol…',
-  dbArchiveEmpty: 'Encara no has guardat cap fitxa verificada.',
-  dbCatalogSearchPlaceholder: 'Buscar comissió, artista, lema o secció…',
+  dbCatalogSearchPlaceholder: 'Buscar comissió, artista, lema o any…',
   dbCatalogEmpty: 'No s’han trobat resultats.',
-  settingsTitle: 'Ajustos',
-  settingsGeminiTitle: 'Google Gemini (gratuït)',
-  settingsGeminiDesc: 'Google AI Studio sense targeta, amb busca web opcional.',
-  settingsModel: 'Model',
-  settingsGrounding: 'Busca web (Google Search)',
-  settingsGroundingHelp: 'Contrasta comissions, lemes i artistes en internet.',
-  settingsSerpApiTitle: 'Google Lens · SerpApi (opcional)',
-  settingsSerpApiHelp: 'Pla gratuït de 250 busques/mes en serpapi.com.',
-  settingsSerpApiToggle: 'Usar Google Lens quan hi haja clau',
-  settingsApiKey: 'Clau API (opcional si el servidor ja en té una)',
-  settingsApiKeyServerOk: 'Configurada al servidor. Pots deixar-ho buit.',
-  settingsApiKeyPlaceholder: 'Apega ací la teua API key…',
-  settingsApiKeyHelp: 'Es guarda només en el teu navegador.',
-  settingsExifDefault: 'Usar data i GPS de la foto per defecte',
-  settingsSave: 'Guardar',
-  settingsClose: 'Tancar',
-  diagLens: 'Google Lens',
-  diagLensNoMatches: 'sense resultats',
-  diagLensSkipped: 'no usat',
-  diagSearch: 'Google Search',
-  diagSearchOn: 'actiu',
-  diagSearchOff: 'inactiu',
-  diagLocalBank: 'Catàleg local',
-  diagGps: 'GPS',
-  diagNoGps: 'sense GPS',
-  diagDetective: 'Busca per motiu',
   categoryNames: {
     grande: 'Falla Gran',
     infantil: 'Falla Infantil',
@@ -497,17 +322,11 @@ const VA: Translations = {
     probable: 'Possible',
     desconocido: 'Sense confirmar',
   },
-  matchSourceLabels: {
-    local_archive: 'Arxiu local',
-    reference_catalog: 'Catàleg visual',
-    ai_with_lens: 'Google Lens + IA',
-    ai_with_opendata: 'GPS + IA',
-    ai_vision: 'Visió IA',
-    local_gps_only: 'GPS Open Data',
-  },
   exampleNotice: 'Fitxa d’exemple · Puja una foto real per a analitzar la teua pròpia falla.',
   imageProcessError: 'No s’ha pogut processar la imatge seleccionada.',
   serverConnectError: 'Error en connectar amb el servidor.',
+  serviceUnavailableError:
+    'El servici de reconeixement no està disponible en este moment. Torna-ho a intentar en uns minuts.',
   verifyTitle: 'És esta falla?',
   verifySubtitle: 'Compara la teua foto amb la falla trobada abans de vore les dades.',
   verifyYourPhoto: 'La teua foto',
@@ -525,17 +344,14 @@ const VA: Translations = {
     'No hi ha cap foto coincident per a confirmar este monument amb seguretat. Prova afegint una pista (barri, any aproximat o modalitat).',
   galleryTitle: 'Fotos d’esta falla',
   galleryLoading: 'Buscant més fotos…',
+  rejectGalleryPhoto: 'No és esta falla',
   sketchTag: 'Esbós',
   errorHighDemand:
     'El servici d’IA té molta demanda en este moment. És temporal; torna-ho a intentar en uns segons.',
   errorRateLimit:
     'S’ha arribat al límit temporal de peticions. Espera uns segons i torna-ho a provar.',
-  errorInvalidApiKey:
-    'La clau API de Gemini no és vàlida o no té permisos. Revisa-la en Ajustos.',
   errorEmptyResponse:
     'No s’ha pogut obtindre una anàlisi per a esta imatge. Prova de nou o amb una altra foto.',
-  errorMissingApiKey:
-    'Falta configurar la clau API de Gemini en Ajustos per a analitzar imatges.',
   retryButton: 'Tornar a intentar-ho',
   aboutTrigger: 'pacotato · Quant a',
   aboutCreatedBy: 'Creat per',
@@ -559,18 +375,16 @@ const EN: Translations = {
   heroDescription: 'Upload a photo to discover the year, artist, and fallera commission.',
   database: 'Catalog',
   history: 'History',
-  settings: 'Settings',
-  apiMissing: 'Configure API',
   dropTitle: 'Drop a falla photo here',
   dropSubtitle: 'JPG, PNG or WEBP · You can also paste with Ctrl+V',
   chooseFile: 'Choose photo',
   takePhoto: 'Camera',
   changePhoto: 'Change',
   uploadAnotherPhoto: 'Upload another photo',
+  uploadOwnPhoto: 'Upload my photo',
   reanalyzeWithNewHint: 'Re-analyze',
   pasteAnotherHint: 'Or paste another photo with Ctrl+V',
   clearPhoto: 'Remove',
-  exifDetected: 'Photo metadata',
   exifToggleLabel: 'Use photo date and GPS',
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Remember any detail? (optional)',
@@ -581,41 +395,25 @@ const EN: Translations = {
     'Searching visual matches…',
     'Cross-checking Fallas archives…',
     'Verifying year, artist, and commission…',
+    'Waking up the free server—this may take a few seconds…',
   ],
   sampleSectionTitle: 'Or try an example',
-  missingKeyBannerTitle: 'Free Gemini API key needed',
-  missingKeyBannerBody:
-    'Add your free Google AI Studio key in Settings to enable visual identification.',
-  openSettings: 'Open Settings',
   resultYear: 'Year',
   resultArtist: 'Falla artist',
   resultCommission: 'Commission',
   unconfirmed: 'Unconfirmed',
   censusPrefix: 'Census #',
   mottoLabel: 'Motto',
-  categoryLabel: 'Category',
   sectionLabel: 'Section',
   awardLabel: 'Award',
-  neighborhoodLabel: 'District',
-  summaryTitle: 'Summary',
   cluesTitle: 'Visual clues',
-  alternativesTitle: 'Possible candidates',
-  sourcesTitle: 'Sources',
   lensMatchesTitle: 'Related pages',
-  referenceMatchesTitle: 'Similar catalog images',
   nearbyCommissionsTitle: 'Nearby commissions (GPS)',
   detailsToggle: 'Analysis details',
-  specialistTag: 'Fallas portal',
   copyCard: 'Copy',
   copiedCard: 'Copied',
   shareCard: 'Share',
   newAnalysis: 'New photo',
-  forceAiReanalyze: 'Re-analyze with AI',
-  saveToArchiveTitle: 'Save or correct record',
-  saveToArchiveSubtitle: 'Store verified details to recognize this falla instantly next time.',
-  saveToArchiveButton: 'Save record',
-  savedToArchiveDone: 'Saved to your local archive',
-  saveErrorFallback: 'Could not save to archive.',
   notFallaTitle: 'Not a falla monument',
   notFallaFallback: 'We did not recognize a València Fallas monument in this photo.',
   historyTitle: 'History',
@@ -626,49 +424,14 @@ const EN: Translations = {
   dbTitle: 'Fallas Catalog',
   dbStatImages: 'Images',
   dbStatRecords: 'Records',
-  dbTabReferences: 'Images',
-  dbTabArchive: 'My Archive',
-  dbTabCatalog: 'Catalog',
-  dbSyncButton: 'Refresh',
-  dbSyncing: 'Refreshing…',
   dbLoading: 'Loading…',
   dbLoadError: 'Could not load catalog.',
-  dbIndexingDefaultMsg: 'Indexing images…',
   dbViewSource: 'View source',
   dbViewSketch: 'View sketch',
   dbHistoricalTitle: 'Historical (1887–2026)',
-  dbOfficialTitle: 'Open Data València',
   dbReferencesEmpty: 'No indexed images yet.',
-  dbReferencesSearchPlaceholder: 'Search by commission, year, or title…',
-  dbArchiveEmpty: 'No verified records saved yet.',
-  dbCatalogSearchPlaceholder: 'Search commission, artist, motto, or section…',
+  dbCatalogSearchPlaceholder: 'Search commission, artist, motto, or year…',
   dbCatalogEmpty: 'No results found.',
-  settingsTitle: 'Settings',
-  settingsGeminiTitle: 'Google Gemini (free)',
-  settingsGeminiDesc: 'Google AI Studio free tier with optional web search.',
-  settingsModel: 'Model',
-  settingsGrounding: 'Web search (Google Search)',
-  settingsGroundingHelp: 'Cross-checks commissions, mottos, and artists online.',
-  settingsSerpApiTitle: 'Google Lens · SerpApi (optional)',
-  settingsSerpApiHelp: 'Free 250 searches/month plan at serpapi.com.',
-  settingsSerpApiToggle: 'Use Google Lens when key is available',
-  settingsApiKey: 'API Key (optional if already set on server)',
-  settingsApiKeyServerOk: 'Configured on server. You can leave this empty.',
-  settingsApiKeyPlaceholder: 'Paste your API key here…',
-  settingsApiKeyHelp: 'Stored only in your browser.',
-  settingsExifDefault: 'Use photo date and GPS by default',
-  settingsSave: 'Save',
-  settingsClose: 'Close',
-  diagLens: 'Google Lens',
-  diagLensNoMatches: 'no matches',
-  diagLensSkipped: 'not used',
-  diagSearch: 'Google Search',
-  diagSearchOn: 'active',
-  diagSearchOff: 'inactive',
-  diagLocalBank: 'Local catalog',
-  diagGps: 'GPS',
-  diagNoGps: 'no GPS',
-  diagDetective: 'Motif lookup',
   categoryNames: {
     grande: 'Main Falla',
     infantil: 'Children’s Falla',
@@ -684,17 +447,11 @@ const EN: Translations = {
     probable: 'Likely',
     desconocido: 'Unconfirmed',
   },
-  matchSourceLabels: {
-    local_archive: 'Local archive',
-    reference_catalog: 'Visual catalog',
-    ai_with_lens: 'Google Lens + AI',
-    ai_with_opendata: 'GPS + AI',
-    ai_vision: 'AI Vision',
-    local_gps_only: 'GPS Open Data',
-  },
   exampleNotice: 'Sample card · Upload a real photo to identify your own falla.',
   imageProcessError: 'Could not process the selected image.',
   serverConnectError: 'Could not connect to the server.',
+  serviceUnavailableError:
+    'The identification service is temporarily unavailable. Please try again in a few minutes.',
   verifyTitle: 'Is this the falla?',
   verifySubtitle: 'Compare your photo with the matched falla before viewing its details.',
   verifyYourPhoto: 'Your photo',
@@ -712,17 +469,14 @@ const EN: Translations = {
     'We couldn’t find a matching photo to confirm this monument reliably. Try adding a hint (district, approximate year, or category).',
   galleryTitle: 'Photos of this falla',
   galleryLoading: 'Loading more photos…',
+  rejectGalleryPhoto: 'Not this falla',
   sketchTag: 'Sketch',
   errorHighDemand:
     'The AI service is currently experiencing high demand. This is temporary—please try again in a few seconds.',
   errorRateLimit:
     'The temporary request limit has been reached. Please wait a few seconds and try again.',
-  errorInvalidApiKey:
-    'The Gemini API key is invalid or lacks permissions. Please check it in Settings.',
   errorEmptyResponse:
     'Could not get an analysis for this image. Please try again or upload another photo.',
-  errorMissingApiKey:
-    'Please configure a Gemini API key in Settings to analyze photos.',
   retryButton: 'Try again',
   aboutTrigger: 'pacotato · About',
   aboutCreatedBy: 'Created by',
@@ -746,18 +500,16 @@ const FR: Translations = {
   heroDescription: 'Importez une photo pour connaître l’année, l’artiste et la commission.',
   database: 'Catalogue',
   history: 'Historique',
-  settings: 'Réglages',
-  apiMissing: 'Configurer API',
   dropTitle: 'Glissez une photo de falla ici',
   dropSubtitle: 'JPG, PNG ou WEBP · Vous pouvez aussi coller avec Ctrl+V',
   chooseFile: 'Choisir une photo',
   takePhoto: 'Caméra',
   changePhoto: 'Changer',
   uploadAnotherPhoto: 'Autre photo',
+  uploadOwnPhoto: 'Importer ma photo',
   reanalyzeWithNewHint: 'Réanalyser',
   pasteAnotherHint: 'Ou collez une autre photo avec Ctrl+V',
   clearPhoto: 'Retirer',
-  exifDetected: 'Métadonnées photo',
   exifToggleLabel: 'Utiliser la date et le GPS de la photo',
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Un indice à partager ? (facultatif)',
@@ -768,41 +520,25 @@ const FR: Translations = {
     'Recherche de correspondances visuelles…',
     'Recoupement avec les archives falleras…',
     'Vérification de l’année, l’artiste et la commission…',
+    'Démarrage du serveur gratuit, cela peut prendre quelques secondes…',
   ],
   sampleSectionTitle: 'Ou essayez un exemple',
-  missingKeyBannerTitle: 'Clé gratuite Gemini requise',
-  missingKeyBannerBody:
-    'Ajoutez votre clé Google AI Studio dans Réglages pour activer l’analyse visuelle.',
-  openSettings: 'Ouvrir Réglages',
   resultYear: 'Année',
   resultArtist: 'Artiste fallero',
   resultCommission: 'Commission',
   unconfirmed: 'Non confirmé',
   censusPrefix: 'Recensement n°',
   mottoLabel: 'Devise',
-  categoryLabel: 'Catégorie',
   sectionLabel: 'Section',
   awardLabel: 'Prix',
-  neighborhoodLabel: 'Quartier',
-  summaryTitle: 'Résumé',
   cluesTitle: 'Indices visuels',
-  alternativesTitle: 'Pistes possibles',
-  sourcesTitle: 'Sources',
   lensMatchesTitle: 'Pages associées',
-  referenceMatchesTitle: 'Images similaires du catalogue',
   nearbyCommissionsTitle: 'Commissions proches (GPS)',
   detailsToggle: 'Détails de l’analyse',
-  specialistTag: 'Portail fallero',
   copyCard: 'Copier',
   copiedCard: 'Copié',
   shareCard: 'Partager',
   newAnalysis: 'Nouvelle photo',
-  forceAiReanalyze: 'Réanalyser avec l’IA',
-  saveToArchiveTitle: 'Enregistrer ou corriger',
-  saveToArchiveSubtitle: 'Enregistrez cette fiche pour reconnaître cette falla instantanément.',
-  saveToArchiveButton: 'Enregistrer',
-  savedToArchiveDone: 'Fiche enregistrée dans votre archive',
-  saveErrorFallback: 'Impossible d’enregistrer dans l’archive.',
   notFallaTitle: 'Ce ne semble pas être une falla',
   notFallaFallback: 'Aucun monument des Fallas de València n’a été reconnu sur cette photo.',
   historyTitle: 'Historique',
@@ -813,49 +549,14 @@ const FR: Translations = {
   dbTitle: 'Catalogue des Fallas',
   dbStatImages: 'Images',
   dbStatRecords: 'Fiches',
-  dbTabReferences: 'Images',
-  dbTabArchive: 'Mon Archive',
-  dbTabCatalog: 'Catalogue',
-  dbSyncButton: 'Actualiser',
-  dbSyncing: 'Actualisation…',
   dbLoading: 'Chargement…',
   dbLoadError: 'Impossible de charger le catalogue.',
-  dbIndexingDefaultMsg: 'Indexation des images…',
   dbViewSource: 'Voir la source',
   dbViewSketch: 'Voir l’esquisse',
   dbHistoricalTitle: 'Historique (1887–2026)',
-  dbOfficialTitle: 'Open Data València',
   dbReferencesEmpty: 'Aucune image indexée pour le moment.',
-  dbReferencesSearchPlaceholder: 'Rechercher par commission, année ou titre…',
-  dbArchiveEmpty: 'Aucune fiche vérifiée enregistrée.',
-  dbCatalogSearchPlaceholder: 'Rechercher commission, artiste, devise ou section…',
+  dbCatalogSearchPlaceholder: 'Rechercher commission, artiste, devise ou année…',
   dbCatalogEmpty: 'Aucun résultat trouvé.',
-  settingsTitle: 'Réglages',
-  settingsGeminiTitle: 'Google Gemini (gratuit)',
-  settingsGeminiDesc: 'Google AI Studio gratuit avec recherche web facultative.',
-  settingsModel: 'Modèle',
-  settingsGrounding: 'Recherche web (Google Search)',
-  settingsGroundingHelp: 'Vérifie les commissions, devises et artistes en ligne.',
-  settingsSerpApiTitle: 'Google Lens · SerpApi (facultatif)',
-  settingsSerpApiHelp: 'Offre gratuite de 250 recherches/mois sur serpapi.com.',
-  settingsSerpApiToggle: 'Utiliser Google Lens si une clé est disponible',
-  settingsApiKey: 'Clé API (facultative si configurée sur le serveur)',
-  settingsApiKeyServerOk: 'Configurée sur le serveur. Vous pouvez laisser vide.',
-  settingsApiKeyPlaceholder: 'Collez votre clé API ici…',
-  settingsApiKeyHelp: 'Enregistrée uniquement dans votre navigateur.',
-  settingsExifDefault: 'Utiliser la date et le GPS de la photo par défaut',
-  settingsSave: 'Enregistrer',
-  settingsClose: 'Fermer',
-  diagLens: 'Google Lens',
-  diagLensNoMatches: 'aucun résultat',
-  diagLensSkipped: 'non utilisé',
-  diagSearch: 'Google Search',
-  diagSearchOn: 'actif',
-  diagSearchOff: 'inactif',
-  diagLocalBank: 'Catalogue local',
-  diagGps: 'GPS',
-  diagNoGps: 'sans GPS',
-  diagDetective: 'Recherche par motif',
   categoryNames: {
     grande: 'Grande Falla',
     infantil: 'Falla Infantil',
@@ -871,17 +572,11 @@ const FR: Translations = {
     probable: 'Probable',
     desconocido: 'Non confirmé',
   },
-  matchSourceLabels: {
-    local_archive: 'Archive locale',
-    reference_catalog: 'Catalogue visuel',
-    ai_with_lens: 'Google Lens + IA',
-    ai_with_opendata: 'GPS + IA',
-    ai_vision: 'Vision IA',
-    local_gps_only: 'GPS Open Data',
-  },
   exampleNotice: 'Fiche d’exemple · Importez une vraie photo pour analyser votre falla.',
   imageProcessError: 'Impossible de traiter l’image sélectionnée.',
   serverConnectError: 'Erreur de connexion au serveur.',
+  serviceUnavailableError:
+    'Le service d’identification est temporairement indisponible. Réessayez dans quelques minutes.',
   verifyTitle: 'Est-ce cette falla ?',
   verifySubtitle: 'Comparez votre photo avec la falla trouvée avant d’afficher la fiche.',
   verifyYourPhoto: 'Votre photo',
@@ -899,17 +594,14 @@ const FR: Translations = {
     'Aucune photo correspondante n’a permis de confirmer ce monument avec fiabilité. Essayez en ajoutant un indice (quartier, année ou catégorie).',
   galleryTitle: 'Photos de cette falla',
   galleryLoading: 'Recherche d’autres photos…',
+  rejectGalleryPhoto: 'Pas cette falla',
   sketchTag: 'Esquisse',
   errorHighDemand:
     'Le service d’IA connaît actuellement une forte demande. C’est temporaire, veuillez réessayer dans quelques secondes.',
   errorRateLimit:
     'La limite temporaire de requêtes a été atteinte. Veuillez patienter quelques secondes et réessayer.',
-  errorInvalidApiKey:
-    'La clé API Gemini n’est pas valide ou manque d’autorisations. Vérifiez-la dans Réglages.',
   errorEmptyResponse:
     'Impossible d’obtenir une analyse pour cette image. Réessayez ou importez une autre photo.',
-  errorMissingApiKey:
-    'Veuillez configurer une clé API Gemini dans Réglages pour analyser les photos.',
   retryButton: 'Réessayer',
   aboutTrigger: 'pacotato · À propos',
   aboutCreatedBy: 'Créé par',
@@ -933,18 +625,16 @@ const DE: Translations = {
   heroDescription: 'Lade ein Foto hoch und erfahre Jahr, Künstler und Kommission.',
   database: 'Katalog',
   history: 'Verlauf',
-  settings: 'Einstellungen',
-  apiMissing: 'API einrichten',
   dropTitle: 'Falla-Foto hier ablegen',
   dropSubtitle: 'JPG, PNG oder WEBP · Oder mit Strg+V einfügen',
   chooseFile: 'Foto wählen',
   takePhoto: 'Kamera',
   changePhoto: 'Ändern',
   uploadAnotherPhoto: 'Anderes Foto',
+  uploadOwnPhoto: 'Eigenes Foto hochladen',
   reanalyzeWithNewHint: 'Neu analysieren',
   pasteAnotherHint: 'Oder ein weiteres Foto mit Strg+V einfügen',
   clearPhoto: 'Entfernen',
-  exifDetected: 'Fotodaten',
   exifToggleLabel: 'Aufnahmedatum und GPS verwenden',
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Erinnerst du dich an ein Detail? (optional)',
@@ -955,41 +645,25 @@ const DE: Translations = {
     'Suche nach visuellen Treffern…',
     'Abgleich mit Fallas-Archiven…',
     'Prüfe Jahr, Künstler und Kommission…',
+    'Der kostenlose Server startet gerade – einen Moment bitte…',
   ],
   sampleSectionTitle: 'Oder probiere ein Beispiel',
-  missingKeyBannerTitle: 'Kostenloser Gemini-API-Schlüssel erforderlich',
-  missingKeyBannerBody:
-    'Füge deinen Google AI Studio Schlüssel in den Einstellungen hinzu.',
-  openSettings: 'Einstellungen öffnen',
   resultYear: 'Jahr',
   resultArtist: 'Fallas-Künstler',
   resultCommission: 'Kommission',
   unconfirmed: 'Unbestätigt',
   censusPrefix: 'Nr.',
   mottoLabel: 'Motto',
-  categoryLabel: 'Kategorie',
   sectionLabel: 'Sektion',
   awardLabel: 'Auszeichnung',
-  neighborhoodLabel: 'Viertel',
-  summaryTitle: 'Zusammenfassung',
   cluesTitle: 'Visuelle Hinweise',
-  alternativesTitle: 'Mögliche Kandidaten',
-  sourcesTitle: 'Quellen',
   lensMatchesTitle: 'Passende Seiten',
-  referenceMatchesTitle: 'Ähnliche Katalogbilder',
   nearbyCommissionsTitle: 'Kommissionen in der Nähe (GPS)',
   detailsToggle: 'Analysedetails',
-  specialistTag: 'Fallas-Portal',
   copyCard: 'Kopieren',
   copiedCard: 'Kopiert',
   shareCard: 'Teilen',
   newAnalysis: 'Neues Foto',
-  forceAiReanalyze: 'Mit KI neu analysieren',
-  saveToArchiveTitle: 'Eintrag speichern oder korrigieren',
-  saveToArchiveSubtitle: 'Speichere geprüfte Daten für sofortige Wiedererkennung.',
-  saveToArchiveButton: 'Speichern',
-  savedToArchiveDone: 'Im lokalen Archiv gespeichert',
-  saveErrorFallback: 'Speichern fehlgeschlagen.',
   notFallaTitle: 'Keine Falla erkannt',
   notFallaFallback: 'Auf diesem Foto wurde kein Fallas-Monument aus València erkannt.',
   historyTitle: 'Verlauf',
@@ -1000,49 +674,14 @@ const DE: Translations = {
   dbTitle: 'Fallas-Katalog',
   dbStatImages: 'Bilder',
   dbStatRecords: 'Einträge',
-  dbTabReferences: 'Bilder',
-  dbTabArchive: 'Mein Archiv',
-  dbTabCatalog: 'Katalog',
-  dbSyncButton: 'Aktualisieren',
-  dbSyncing: 'Aktualisiere…',
   dbLoading: 'Wird geladen…',
   dbLoadError: 'Katalog konnte nicht geladen werden.',
-  dbIndexingDefaultMsg: 'Bilder werden indexiert…',
   dbViewSource: 'Quelle ansehen',
   dbViewSketch: 'Entwurf ansehen',
   dbHistoricalTitle: 'Historisch (1887–2026)',
-  dbOfficialTitle: 'Open Data València',
   dbReferencesEmpty: 'Noch keine Bilder indexiert.',
-  dbReferencesSearchPlaceholder: 'Nach Kommission, Jahr oder Titel suchen…',
-  dbArchiveEmpty: 'Noch keine geprüften Einträge gespeichert.',
-  dbCatalogSearchPlaceholder: 'Kommission, Künstler, Motto oder Sektion suchen…',
+  dbCatalogSearchPlaceholder: 'Kommission, Künstler, Motto oder Jahr suchen…',
   dbCatalogEmpty: 'Keine Ergebnisse gefunden.',
-  settingsTitle: 'Einstellungen',
-  settingsGeminiTitle: 'Google Gemini (kostenlos)',
-  settingsGeminiDesc: 'Google AI Studio kostenlos mit optionaler Websuche.',
-  settingsModel: 'Modell',
-  settingsGrounding: 'Websuche (Google Search)',
-  settingsGroundingHelp: 'Prüft Kommissionen, Mottos und Künstler online.',
-  settingsSerpApiTitle: 'Google Lens · SerpApi (optional)',
-  settingsSerpApiHelp: 'Kostenloses Kontingent (250 Suchen/Monat) auf serpapi.com.',
-  settingsSerpApiToggle: 'Google Lens verwenden, wenn Schlüssel vorhanden',
-  settingsApiKey: 'API-Schlüssel (optional, falls am Server gesetzt)',
-  settingsApiKeyServerOk: 'Auf dem Server konfiguriert. Kann leer bleiben.',
-  settingsApiKeyPlaceholder: 'API-Schlüssel hier einfügen…',
-  settingsApiKeyHelp: 'Wird nur in deinem Browser gespeichert.',
-  settingsExifDefault: 'Datum und GPS des Fotos standardmäßig nutzen',
-  settingsSave: 'Speichern',
-  settingsClose: 'Schließen',
-  diagLens: 'Google Lens',
-  diagLensNoMatches: 'keine Treffer',
-  diagLensSkipped: 'nicht genutzt',
-  diagSearch: 'Google Search',
-  diagSearchOn: 'aktiv',
-  diagSearchOff: 'inaktiv',
-  diagLocalBank: 'Lokaler Katalog',
-  diagGps: 'GPS',
-  diagNoGps: 'kein GPS',
-  diagDetective: 'Motivsuche',
   categoryNames: {
     grande: 'Große Falla',
     infantil: 'Kinderfalla',
@@ -1058,17 +697,11 @@ const DE: Translations = {
     probable: 'Möglich',
     desconocido: 'Unbestätigt',
   },
-  matchSourceLabels: {
-    local_archive: 'Lokales Archiv',
-    reference_catalog: 'Bildkatalog',
-    ai_with_lens: 'Google Lens + KI',
-    ai_with_opendata: 'GPS + KI',
-    ai_vision: 'KI-Vision',
-    local_gps_only: 'GPS Open Data',
-  },
   exampleNotice: 'Beispieleintrag · Lade ein echtes Foto hoch, um deine Falla zu erkennen.',
   imageProcessError: 'Das ausgewählte Bild konnte nicht verarbeitet werden.',
   serverConnectError: 'Verbindung zum Server fehlgeschlagen.',
+  serviceUnavailableError:
+    'Der Erkennungsdienst ist vorübergehend nicht verfügbar. Bitte versuche es in einigen Minuten erneut.',
   verifyTitle: 'Ist es diese Falla?',
   verifySubtitle: 'Vergleiche dein Foto mit dem Treffer, bevor die Details angezeigt werden.',
   verifyYourPhoto: 'Dein Foto',
@@ -1086,17 +719,14 @@ const DE: Translations = {
     'Wir konnten kein passendes Vergleichsfoto finden, um diese Falla sicher zu bestätigen. Versuche es mit einem Hinweis (Viertel, Jahr oder Kategorie).',
   galleryTitle: 'Fotos dieser Falla',
   galleryLoading: 'Weitere Fotos werden geladen…',
+  rejectGalleryPhoto: 'Nicht diese Falla',
   sketchTag: 'Entwurf',
   errorHighDemand:
     'Der KI-Dienst ist derzeit stark ausgelastet. Das ist vorübergehend – bitte versuche es in einigen Sekunden erneut.',
   errorRateLimit:
     'Das vorübergehende Anfragelimit wurde erreicht. Bitte warte einige Sekunden und versuche es erneut.',
-  errorInvalidApiKey:
-    'Der Gemini-API-Schlüssel ist ungültig oder hat keine Berechtigung. Bitte prüfe ihn in den Einstellungen.',
   errorEmptyResponse:
     'Für dieses Bild konnte keine Analyse erstellt werden. Bitte versuche es erneut oder wähle ein anderes Foto.',
-  errorMissingApiKey:
-    'Bitte konfiguriere einen Gemini-API-Schlüssel in den Einstellungen, um Fotos zu analysieren.',
   retryButton: 'Erneut versuchen',
   aboutTrigger: 'pacotato · Über',
   aboutCreatedBy: 'Erstellt von',
@@ -1120,18 +750,16 @@ const IT: Translations = {
   heroDescription: 'Carica una foto per scoprire anno, artista fallero e commissione.',
   database: 'Catalogo',
   history: 'Cronologia',
-  settings: 'Impostazioni',
-  apiMissing: 'Configura API',
   dropTitle: 'Trascina qui la foto di una falla',
   dropSubtitle: 'JPG, PNG o WEBP · Puoi anche incollare con Ctrl+V',
   chooseFile: 'Scegli foto',
   takePhoto: 'Fotocamera',
   changePhoto: 'Cambia',
   uploadAnotherPhoto: 'Carica un’altra foto',
+  uploadOwnPhoto: 'Carica la mia foto',
   reanalyzeWithNewHint: 'Rianalizza',
   pasteAnotherHint: 'Oppure incolla un’altra foto con Ctrl+V',
   clearPhoto: 'Rimuovi',
-  exifDetected: 'Dati della foto',
   exifToggleLabel: 'Usa data e GPS della foto',
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Ricordi qualche dettaglio? (facoltativo)',
@@ -1142,41 +770,25 @@ const IT: Translations = {
     'Ricerca corrispondenze visive…',
     'Verifica negli archivi falleros…',
     'Controllo anno, artista e commissione…',
+    'Avvio del server gratuito, potrebbe richiedere qualche secondo…',
   ],
   sampleSectionTitle: 'Oppure prova un esempio',
-  missingKeyBannerTitle: 'Chiave gratuita Gemini richiesta',
-  missingKeyBannerBody:
-    'Aggiungi la tua chiave Google AI Studio nelle Impostazioni per attivare il riconoscimento.',
-  openSettings: 'Apri Impostazioni',
   resultYear: 'Anno',
   resultArtist: 'Artista fallero',
   resultCommission: 'Commissione',
   unconfirmed: 'Non confermato',
   censusPrefix: 'Censo n.',
   mottoLabel: 'Motto',
-  categoryLabel: 'Categoria',
   sectionLabel: 'Sezione',
   awardLabel: 'Premio',
-  neighborhoodLabel: 'Quartiere',
-  summaryTitle: 'Riepilogo',
   cluesTitle: 'Indizi visivi',
-  alternativesTitle: 'Possibili candidate',
-  sourcesTitle: 'Fonti',
   lensMatchesTitle: 'Pagine correlate',
-  referenceMatchesTitle: 'Immagini simili nel catalogo',
   nearbyCommissionsTitle: 'Commissioni vicine (GPS)',
   detailsToggle: 'Dettagli dell’analisi',
-  specialistTag: 'Portale fallero',
   copyCard: 'Copia',
   copiedCard: 'Copiato',
   shareCard: 'Condividi',
   newAnalysis: 'Nuova foto',
-  forceAiReanalyze: 'Rianalizza con IA',
-  saveToArchiveTitle: 'Salva o correggi scheda',
-  saveToArchiveSubtitle: 'Salva i dati verificati per riconoscere questa falla all’istante.',
-  saveToArchiveButton: 'Salva scheda',
-  savedToArchiveDone: 'Salvata nel tuo archivio locale',
-  saveErrorFallback: 'Impossibile salvare nell’archivio.',
   notFallaTitle: 'Non sembra una falla',
   notFallaFallback: 'Non abbiamo riconosciuto un monumento delle Fallas in questa foto.',
   historyTitle: 'Cronologia',
@@ -1187,49 +799,14 @@ const IT: Translations = {
   dbTitle: 'Catalogo Fallas',
   dbStatImages: 'Immagini',
   dbStatRecords: 'Schede',
-  dbTabReferences: 'Immagini',
-  dbTabArchive: 'Il mio Archivio',
-  dbTabCatalog: 'Catalogo',
-  dbSyncButton: 'Aggiorna',
-  dbSyncing: 'Aggiornamento…',
   dbLoading: 'Caricamento…',
   dbLoadError: 'Impossibile caricare il catalogo.',
-  dbIndexingDefaultMsg: 'Indicizzazione immagini…',
   dbViewSource: 'Vedi fonte',
   dbViewSketch: 'Vedi bozzetto',
   dbHistoricalTitle: 'Storico (1887–2026)',
-  dbOfficialTitle: 'Open Data València',
   dbReferencesEmpty: 'Nessuna immagine indicizzata.',
-  dbReferencesSearchPlaceholder: 'Cerca per commissione, anno o titolo…',
-  dbArchiveEmpty: 'Nessuna scheda verificata salvata.',
-  dbCatalogSearchPlaceholder: 'Cerca commissione, artista, motto o sezione…',
+  dbCatalogSearchPlaceholder: 'Cerca commissione, artista, motto o anno…',
   dbCatalogEmpty: 'Nessun risultato trovato.',
-  settingsTitle: 'Impostazioni',
-  settingsGeminiTitle: 'Google Gemini (gratuito)',
-  settingsGeminiDesc: 'Google AI Studio gratuito con ricerca web opzionale.',
-  settingsModel: 'Modello',
-  settingsGrounding: 'Ricerca web (Google Search)',
-  settingsGroundingHelp: 'Verifica commissioni, motti e artisti online.',
-  settingsSerpApiTitle: 'Google Lens · SerpApi (opzionale)',
-  settingsSerpApiHelp: 'Piano gratuito da 250 ricerche/mese su serpapi.com.',
-  settingsSerpApiToggle: 'Usa Google Lens se è disponibile una chiave',
-  settingsApiKey: 'Chiave API (opzionale se configurata sul server)',
-  settingsApiKeyServerOk: 'Configurata sul server. Puoi lasciare vuoto.',
-  settingsApiKeyPlaceholder: 'Incolla qui la tua chiave API…',
-  settingsApiKeyHelp: 'Salvata solo nel tuo browser.',
-  settingsExifDefault: 'Usa data e GPS della foto per impostazione predefinita',
-  settingsSave: 'Salva',
-  settingsClose: 'Chiudi',
-  diagLens: 'Google Lens',
-  diagLensNoMatches: 'nessun risultato',
-  diagLensSkipped: 'non usato',
-  diagSearch: 'Google Search',
-  diagSearchOn: 'attivo',
-  diagSearchOff: 'inattivo',
-  diagLocalBank: 'Catalogo locale',
-  diagGps: 'GPS',
-  diagNoGps: 'senza GPS',
-  diagDetective: 'Ricerca per motivo',
   categoryNames: {
     grande: 'Falla Grande',
     infantil: 'Falla Infantil',
@@ -1245,17 +822,11 @@ const IT: Translations = {
     probable: 'Possibile',
     desconocido: 'Non confermato',
   },
-  matchSourceLabels: {
-    local_archive: 'Archivio locale',
-    reference_catalog: 'Catalogo visivo',
-    ai_with_lens: 'Google Lens + IA',
-    ai_with_opendata: 'GPS + IA',
-    ai_vision: 'Visione IA',
-    local_gps_only: 'GPS Open Data',
-  },
   exampleNotice: 'Scheda di esempio · Carica una foto reale per analizzare la tua falla.',
   imageProcessError: 'Impossibile elaborare l’immagine selezionata.',
   serverConnectError: 'Errore di connessione al server.',
+  serviceUnavailableError:
+    'Il servizio di riconoscimento non è disponibile in questo momento. Riprova tra qualche minuto.',
   verifyTitle: 'È questa la falla?',
   verifySubtitle: 'Confronta la tua foto con la falla trovata prima di vedere i dati.',
   verifyYourPhoto: 'La tua foto',
@@ -1273,17 +844,14 @@ const IT: Translations = {
     'Non abbiamo trovato alcuna foto corrispondente per confermare questo monumento con sicurezza. Prova ad aggiungere un indizio.',
   galleryTitle: 'Foto di questa falla',
   galleryLoading: 'Caricamento altre foto…',
+  rejectGalleryPhoto: 'Non è questa falla',
   sketchTag: 'Bozzetto',
   errorHighDemand:
     'Il servizio di IA sta registrando un’elevata richiesta in questo momento. È temporaneo: riprova tra qualche secondo.',
   errorRateLimit:
     'È stato raggiunto il limite temporaneo di richieste. Attendi qualche secondo e riprova.',
-  errorInvalidApiKey:
-    'La chiave API di Gemini non è valida o non dispone dei permessi. Controllala nelle Impostazioni.',
   errorEmptyResponse:
     'Impossibile ottenere un’analisi per questa immagine. Riprova o carica un’altra foto.',
-  errorMissingApiKey:
-    'Configura una chiave API Gemini nelle Impostazioni per analizzare le foto.',
   retryButton: 'Riprova',
   aboutTrigger: 'pacotato · Info',
   aboutCreatedBy: 'Creato da',

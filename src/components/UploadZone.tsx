@@ -10,14 +10,17 @@ import {
   Upload,
   RefreshCw,
 } from 'lucide-react';
-import type { PreparedImage } from '../types';
+import type { Language, PreparedImage } from '../types';
 import type { Translations } from '../i18n';
-import type { ExampleFalla } from '../data/examples';
+import { getExampleLabel, type ExampleFalla } from '../data/examples';
 
 interface UploadZoneProps {
   t: Translations;
+  language: Language;
   image: PreparedImage | null;
   hasResult: boolean;
+  isExample: boolean;
+  isHistoryView: boolean;
   canReanalyzeWithChanges: boolean;
   userHint: string;
   onUserHintChange: (value: string) => void;
@@ -33,8 +36,11 @@ interface UploadZoneProps {
 
 export function UploadZone({
   t,
+  language,
   image,
   hasResult,
+  isExample,
+  isHistoryView,
   canReanalyzeWithChanges,
   userHint,
   onUserHintChange,
@@ -58,8 +64,8 @@ export function UploadZone({
       return;
     }
     const timer = window.setInterval(() => {
-      setStepIdx((prev) => (prev + 1) % t.analyzingSteps.length);
-    }, 2600);
+      setStepIdx((prev) => Math.min(prev + 1, t.analyzingSteps.length - 1));
+    }, 3000);
     return () => window.clearInterval(timer);
   }, [isAnalyzing, t.analyzingSteps.length]);
 
@@ -158,7 +164,7 @@ export function UploadZone({
                   className="example-pill"
                   onClick={() => onSelectExample(ex)}
                 >
-                  {ex.label}
+                  {getExampleLabel(ex, language)}
                 </button>
               ))}
             </div>
@@ -197,18 +203,20 @@ export function UploadZone({
             </label>
           )}
 
-          <div className="hint-field">
-            <label htmlFor="user-hint-input">{t.optionalHintLabel}</label>
-            <input
-              id="user-hint-input"
-              type="text"
-              value={userHint}
-              onChange={(e) => onUserHintChange(e.target.value)}
-              placeholder={t.optionalHintPlaceholder}
-              disabled={isAnalyzing}
-              maxLength={300}
-            />
-          </div>
+          {!isExample && !isHistoryView && (
+            <div className="hint-field">
+              <label htmlFor="user-hint-input">{t.optionalHintLabel}</label>
+              <input
+                id="user-hint-input"
+                type="text"
+                value={userHint}
+                onChange={(e) => onUserHintChange(e.target.value)}
+                placeholder={t.optionalHintPlaceholder}
+                disabled={isAnalyzing}
+                maxLength={300}
+              />
+            </div>
+          )}
 
           <div className="analyze-bar">
             {!hasResult || isAnalyzing ? (
@@ -254,7 +262,7 @@ export function UploadZone({
               </>
             ) : (
               <>
-                {canReanalyzeWithChanges && (
+                {!isExample && !isHistoryView && canReanalyzeWithChanges && (
                   <button type="button" className="btn btn-primary" onClick={onAnalyze}>
                     <Sparkles size={16} />
                     {t.reanalyzeWithNewHint}
@@ -263,11 +271,11 @@ export function UploadZone({
                 <div className="post-photo-actions">
                   <button
                     type="button"
-                    className={`btn ${canReanalyzeWithChanges ? 'btn-secondary' : 'btn-primary'}`}
+                    className={`btn ${!isExample && !isHistoryView && canReanalyzeWithChanges ? 'btn-secondary' : 'btn-primary'}`}
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <Upload size={15} />
-                    {t.uploadAnotherPhoto}
+                    {isExample ? t.uploadOwnPhoto : t.uploadAnotherPhoto}
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={onClearImage}>
                     <Trash2 size={15} />

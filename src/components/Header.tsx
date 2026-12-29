@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   History,
-  AlertCircle,
   Database,
   ChevronDown,
   Check,
@@ -13,12 +12,10 @@ interface HeaderProps {
   t: Translations;
   language: Language;
   onLanguageChange: (lang: Language) => void;
-  apiConfigured: boolean;
   historyCount: number;
   onResetHome: () => void;
   onOpenDatabase: () => void;
   onOpenHistory: () => void;
-  onOpenSettings: () => void;
 }
 
 function ValencianCrest() {
@@ -137,12 +134,10 @@ export function Header({
   t,
   language,
   onLanguageChange,
-  apiConfigured,
   historyCount,
   onResetHome,
   onOpenDatabase,
   onOpenHistory,
-  onOpenSettings,
 }: HeaderProps) {
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
@@ -246,18 +241,6 @@ export function Header({
             <Database size={16} />
             <span className="btn-label-desktop">{t.database}</span>
           </button>
-
-          {!apiConfigured && (
-            <button
-              type="button"
-              className="status-pill missing"
-              onClick={onOpenSettings}
-              title={t.settings}
-            >
-              <AlertCircle size={14} />
-              <span>{t.apiMissing}</span>
-            </button>
-          )}
         </nav>
       </div>
     </header>

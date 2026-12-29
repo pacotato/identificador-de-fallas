@@ -371,6 +371,21 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
   },
 ];
 
+export function getExampleLabel(example: ExampleFalla, language: Language): string {
+  if (example.id === 'exposicion-2023') {
+    return language === 'va' ? 'Exposició · 2023' : 'Exposición · 2023';
+  }
+  const cityHallByLang: Record<Language, string> = {
+    es: 'Ayuntamiento',
+    va: 'Ajuntament',
+    en: 'City Hall',
+    fr: 'Ayuntamiento',
+    de: 'Rathausplatz',
+    it: 'Ayuntamiento',
+  };
+  return `${cityHallByLang[language] ?? 'Ayuntamiento'} · ${example.year}`;
+}
+
 export function getExampleResult(example: ExampleFalla, language: Language): FallaIdentification {
   const loc = example.localized[language] ?? example.localized.es;
   const vaCommission =

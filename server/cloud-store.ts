@@ -2,6 +2,7 @@ import {
   getDb,
   type CommunityConfirmationRecord,
   type CommunityRejectionRecord,
+  type GalleryPhotoRejectionRecord,
 } from './db.js';
 import type { FallaCategory } from './types.js';
 
@@ -143,11 +144,29 @@ export async function initTursoAndPullIntoLocalDb(): Promise<{
                    rejected_image_url, rejections_count, voter_hashes, created_at, updated_at
             FROM community_rejections`,
     },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS gallery_photo_rejections (
+        id TEXT PRIMARY KEY,
+        falla_key TEXT NOT NULL,
+        commission TEXT,
+        year INTEGER,
+        image_url TEXT NOT NULL,
+        rejections_count INTEGER NOT NULL DEFAULT 1,
+        voter_hashes TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    },
+    {
+      sql: `SELECT id, falla_key, commission, year, image_url, rejections_count, voter_hashes, created_at, updated_at
+            FROM gallery_photo_rejections`,
+    },
   ]);
 
   const rows = res?.results?.[1]?.response?.result?.rows ?? [];
   const rejRows = res?.results?.[3]?.response?.result?.rows ?? [];
-  if (rows.length === 0 && rejRows.length === 0) {
+  const galRejRows = res?.results?.[5]?.response?.result?.rows ?? [];
+  if (rows.length === 0 && rejRows.length === 0 && galRejRows.length === 0) {
     return { enabled: true, pulledConfirmations: 0 };
   }
 
@@ -164,6 +183,11 @@ export async function initTursoAndPullIntoLocalDb(): Promise<{
       id, dhash, color_vec, rejected_year, rejected_commission, rejected_motto,
       rejected_image_url, rejections_count, voter_hashes, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insGalRej = db.prepare(`
+    INSERT OR REPLACE INTO gallery_photo_rejections (
+      id, falla_key, commission, year, image_url, rejections_count, voter_hashes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   let pulled = 0;
@@ -220,12 +244,55 @@ export async function initTursoAndPullIntoLocalDb(): Promise<{
         val(10) ?? new Date().toISOString()
       );
     }
+    for (const r of galRejRows) {
+      const val = (idx: number) => (r[idx]?.type === 'null' ? null : (r[idx]?.value ?? null));
+      const id = val(0);
+      const fallaKey = val(1);
+      const imageUrl = val(4);
+      if (!id || !fallaKey || !imageUrl) continue;
+      insGalRej.run(
+        id,
+        fallaKey,
+        val(2),
+        val(3) !== null ? Number(val(3)) : null,
+        imageUrl,
+        Number(val(5) ?? 1),
+        val(6) ?? '[]',
+        val(7) ?? new Date().toISOString(),
+        val(8) ?? new Date().toISOString()
+      );
+    }
     db.exec('COMMIT');
   } catch {
     db.exec('ROLLBACK');
   }
 
   return { enabled: true, pulledConfirmations: pulled };
+}
+
+export async function pushGalleryPhotoRejectionToTurso(
+  rec: GalleryPhotoRejectionRecord
+): Promise<boolean> {
+  if (!isTursoConfigured()) return false;
+  const res = await execTurso([
+    {
+      sql: `INSERT OR REPLACE INTO gallery_photo_rejections (
+        id, falla_key, commission, year, image_url, rejections_count, voter_hashes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        rec.id,
+        rec.fallaKey,
+        rec.commission,
+        rec.year,
+        rec.imageUrl,
+        rec.rejectionsCount,
+        rec.voterHashesJson,
+        rec.createdAt,
+        rec.updatedAt,
+      ],
+    },
+  ]);
+  return Boolean(res && !res.results?.[0]?.error);
 }
 
 export async function pushCommunityRejectionToTurso(

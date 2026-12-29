@@ -157,6 +157,20 @@ export function getDb(): DatabaseSync {
     );
 
     CREATE INDEX IF NOT EXISTS idx_rej_dhash ON community_rejections(dhash);
+
+    CREATE TABLE IF NOT EXISTS gallery_photo_rejections (
+      id TEXT PRIMARY KEY,
+      falla_key TEXT NOT NULL,
+      commission TEXT,
+      year INTEGER,
+      image_url TEXT NOT NULL,
+      rejections_count INTEGER NOT NULL DEFAULT 1,
+      voter_hashes TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_gal_rej_key ON gallery_photo_rejections(falla_key);
   `);
 
   dbInstance = db;
@@ -2201,4 +2215,167 @@ export function findCommunityRejectionsForPhoto(
   }
 
   return out;
+}
+
+export interface GalleryPhotoRejectionRecord {
+  id: string;
+  fallaKey: string;
+  commission: string | null;
+  year: number | null;
+  imageUrl: string;
+  rejectionsCount: number;
+  voterHashesJson: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function normalizeFallaGalleryKey(
+  commission: string | null | undefined,
+  year: number | null | undefined
+): string {
+  const normComm = (commission ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return `${normComm || 'unknown'}|${year ?? ''}`;
+}
+
+export function recordGalleryPhotoRejection(input: {
+  commission?: string | null;
+  year?: number | null;
+  imageUrl: string;
+  voterHash: string;
+}): GalleryPhotoRejectionRecord | null {
+  const cleanUrl = input.imageUrl.trim();
+  if (!cleanUrl) return null;
+
+  const db = getDb();
+  const now = new Date().toISOString();
+  const fallaKey = normalizeFallaGalleryKey(input.commission, input.year);
+
+  const existing = db
+    .prepare(
+      `SELECT id, falla_key, commission, year, image_url, rejections_count, voter_hashes, created_at
+       FROM gallery_photo_rejections
+       WHERE falla_key = ? AND image_url = ?
+       LIMIT 1`
+    )
+    .get(fallaKey, cleanUrl) as
+    | {
+        id: string;
+        falla_key: string;
+        commission: string | null;
+        year: number | null;
+        image_url: string;
+        rejections_count: number;
+        voter_hashes: string;
+        created_at: string;
+      }
+    | undefined;
+
+  if (existing) {
+    let voters: string[] = [];
+    try {
+      voters = JSON.parse(existing.voter_hashes) as string[];
+    } catch {
+      voters = [];
+    }
+    if (!voters.includes(input.voterHash)) {
+      voters.push(input.voterHash);
+    }
+    const count = voters.length;
+    const voterHashesJson = JSON.stringify(voters.slice(-50));
+
+    db.prepare(
+      `UPDATE gallery_photo_rejections
+       SET rejections_count = ?, voter_hashes = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(count, voterHashesJson, now, existing.id);
+
+    return {
+      id: existing.id,
+      fallaKey: existing.falla_key,
+      commission: existing.commission,
+      year: existing.year,
+      imageUrl: existing.image_url,
+      rejectionsCount: count,
+      voterHashesJson,
+      createdAt: existing.created_at,
+      updatedAt: now,
+    };
+  }
+
+  const id = `grej-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const voterHashesJson = JSON.stringify([input.voterHash]);
+
+  db.prepare(
+    `INSERT INTO gallery_photo_rejections (
+      id, falla_key, commission, year, image_url, rejections_count, voter_hashes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    fallaKey,
+    input.commission?.trim() || null,
+    input.year ?? null,
+    cleanUrl,
+    1,
+    voterHashesJson,
+    now,
+    now
+  );
+
+  return {
+    id,
+    fallaKey,
+    commission: input.commission?.trim() || null,
+    year: input.year ?? null,
+    imageUrl: cleanUrl,
+    rejectionsCount: 1,
+    voterHashesJson,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Returns gallery photo URLs rejected for this falla:
+ * - Immediately excluded for the same user (matching voterHash).
+ * - Globally excluded once >= 2 independent users flag the photo (anti-troll).
+ */
+export function findRejectedGalleryUrlsForFalla(
+  commission: string | null | undefined,
+  year: number | null | undefined,
+  voterHash?: string
+): Set<string> {
+  const db = getDb();
+  const fallaKey = normalizeFallaGalleryKey(commission, year);
+  const rows = db
+    .prepare(
+      `SELECT image_url, rejections_count, voter_hashes
+       FROM gallery_photo_rejections
+       WHERE falla_key = ?`
+    )
+    .all(fallaKey) as Array<{
+    image_url: string;
+    rejections_count: number;
+    voter_hashes: string;
+  }>;
+
+  const blocked = new Set<string>();
+  for (const row of rows) {
+    let voters: string[] = [];
+    try {
+      voters = JSON.parse(row.voter_hashes) as string[];
+    } catch {
+      voters = [];
+    }
+    const isConsensus = row.rejections_count >= 2;
+    const isSameVoter = Boolean(voterHash && voters.includes(voterHash));
+    if (isConsensus || isSameVoter) {
+      blocked.add(row.image_url);
+    }
+  }
+  return blocked;
 }

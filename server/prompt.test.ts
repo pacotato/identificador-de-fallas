@@ -10,12 +10,14 @@ import {
   computeVisualSimilarity,
   findCommunityRejectionsForPhoto,
   findReferencePhotoByMetadata,
+  findRejectedGalleryUrlsForFalla,
   findVerifiedCommunityMatches,
   getDb,
   listReferenceImages,
   loadSeedSnapshotIfEmpty,
   recordCommunityConfirmation,
   recordCommunityRejection,
+  recordGalleryPhotoRejection,
   searchCatalogByKeywords,
 } from './db.js';
 import {
@@ -659,6 +661,52 @@ test('anti-troll community rejections exclude immediately for same user and glob
     });
     assert.equal(r2?.rejectionsCount, 2);
     assert.equal(findCommunityRejectionsForPhoto(sig, 'user-C').length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test('anti-troll gallery photo rejections exclude immediately for reporter and globally at >=2 voters', () => {
+  const db = getDb();
+  const comm = 'Plaza del Ayuntamiento Test Gallery';
+  const badUrl = 'https://example.com/unrelated-1962-photo.jpg';
+  const cleanup = () => {
+    db.prepare(`DELETE FROM gallery_photo_rejections WHERE image_url = ?`).run(badUrl);
+  };
+  cleanup();
+
+  try {
+    const r1 = recordGalleryPhotoRejection({
+      commission: comm,
+      year: 1962,
+      imageUrl: badUrl,
+      voterHash: 'voter-1',
+    });
+    assert.ok(r1);
+    assert.equal(r1.rejectionsCount, 1);
+
+    // Immediately hidden for voter-1; not yet hidden for voter-2 (anti-troll)
+    assert.equal(findRejectedGalleryUrlsForFalla(comm, 1962, 'voter-1').has(badUrl), true);
+    assert.equal(findRejectedGalleryUrlsForFalla(comm, 1962, 'voter-2').has(badUrl), false);
+
+    // Duplicate from voter-1 does not increment
+    const dup = recordGalleryPhotoRejection({
+      commission: comm,
+      year: 1962,
+      imageUrl: badUrl,
+      voterHash: 'voter-1',
+    });
+    assert.equal(dup?.rejectionsCount, 1);
+
+    // Second independent voter hides it globally for everyone
+    const r2 = recordGalleryPhotoRejection({
+      commission: comm,
+      year: 1962,
+      imageUrl: badUrl,
+      voterHash: 'voter-2',
+    });
+    assert.equal(r2?.rejectionsCount, 2);
+    assert.equal(findRejectedGalleryUrlsForFalla(comm, 1962, 'voter-3').has(badUrl), true);
   } finally {
     cleanup();
   }

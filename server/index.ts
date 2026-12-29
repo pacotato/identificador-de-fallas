@@ -17,12 +17,14 @@ import {
   isTursoConfigured,
   pushCommunityConfirmationToTurso,
   pushCommunityRejectionToTurso,
+  pushGalleryPhotoRejectionToTurso,
 } from './cloud-store.js';
 import {
   deleteArchivedFalla,
   findCommunityRejectionsForPhoto,
   findNearbyOfficialFallas,
   findReferenceImageMatches,
+  findRejectedGalleryUrlsForFalla,
   findVerifiedCommunityMatches,
   findVisualArchiveMatches,
   getCommunityStats,
@@ -32,6 +34,7 @@ import {
   loadSeedSnapshotIfEmpty,
   recordCommunityConfirmation,
   recordCommunityRejection,
+  recordGalleryPhotoRejection,
   saveArchivedFalla,
   searchCatalogByKeywords,
   searchHistoricalFallas,
@@ -659,6 +662,15 @@ app.post('/api/falla-gallery', async (req, res) => {
 
   const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
   const geminiApiKey = req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim();
+  const salt = process.env.VOTER_HASH_SALT || 'identificador-fallas-v1';
+  const voterHash = crypto
+    .createHash('sha256')
+    .update(`${salt}:${req.ip || 'local'}`)
+    .digest('hex')
+    .slice(0, 24);
+  const blockedUrls = findRejectedGalleryUrlsForFalla(commission || null, year, voterHash);
+  const isBlockedPhoto = (p: { imageUrl: string; fullImageUrl?: string | null }) =>
+    blockedUrls.has(p.imageUrl) || Boolean(p.fullImageUrl && blockedUrls.has(p.fullImageUrl));
 
   try {
     const rawCandidates = await findGalleryPhotosForFalla({
@@ -674,11 +686,11 @@ app.post('/api/falla-gallery', async (req, res) => {
       limit: 10,
     });
 
-    // Combine pre-verified photos (from visual confirmation) + scraped candidates, deduplicated
-    const combined = [...preVerifiedPhotos];
+    // Combine pre-verified photos (from visual confirmation) + scraped candidates, excluding user/community-rejected URLs
+    const combined = preVerifiedPhotos.filter((p) => !isBlockedPhoto(p));
     const seen = new Set(combined.map((p) => p.imageUrl));
     for (const c of rawCandidates) {
-      if (!seen.has(c.imageUrl)) {
+      if (!seen.has(c.imageUrl) && !isBlockedPhoto(c)) {
         seen.add(c.imageUrl);
         combined.push(c);
       }
@@ -709,8 +721,8 @@ app.post('/api/falla-gallery', async (req, res) => {
 
       if (refBase64) {
         const preApprovedUrls = [
-          ...(body.seedImageUrl ? [body.seedImageUrl] : []),
-          ...preVerifiedPhotos.map((p) => p.imageUrl),
+          ...(body.seedImageUrl && !blockedUrls.has(body.seedImageUrl) ? [body.seedImageUrl] : []),
+          ...preVerifiedPhotos.filter((p) => !isBlockedPhoto(p)).map((p) => p.imageUrl),
         ];
         const filtered = await filterGalleryPhotosVisuallyWithGemini({
           referenceImageBase64: refBase64,
@@ -723,52 +735,14 @@ app.post('/api/falla-gallery', async (req, res) => {
           apiKey: geminiApiKey,
           model: process.env.GEMINI_MODEL?.trim() || GEMINI_MODELS[0],
         });
-        res.json({ photos: filtered.slice(0, 8) });
+        res.json({ photos: filtered.filter((p) => !isBlockedPhoto(p)).slice(0, 8) });
         return;
       }
     }
 
     res.json({ photos: combined.slice(0, 8) });
   } catch {
-    res.json({ photos: preVerifiedPhotos });
-  }
-});
-
-app.get('/api/falla-gallery', async (req, res) => {
-  const commission = typeof req.query.commission === 'string' ? req.query.commission.trim() : '';
-  const motto = typeof req.query.motto === 'string' ? req.query.motto.trim() : '';
-  const artist = typeof req.query.artist === 'string' ? req.query.artist.trim() : '';
-  const yearRaw = typeof req.query.year === 'string' ? Number(req.query.year) : NaN;
-  const year = Number.isInteger(yearRaw) && yearRaw >= 1850 && yearRaw <= 2100 ? yearRaw : null;
-  const seedImageUrl =
-    typeof req.query.seedImageUrl === 'string' ? req.query.seedImageUrl.trim() : null;
-  const seedPageUrl =
-    typeof req.query.seedPageUrl === 'string' ? req.query.seedPageUrl.trim() : null;
-  const seedSourceLabel =
-    typeof req.query.seedSourceLabel === 'string' ? req.query.seedSourceLabel.trim() : null;
-
-  if (!commission && !motto && !seedImageUrl) {
-    res.json({ photos: [] });
-    return;
-  }
-
-  const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
-
-  try {
-    const photos = await findGalleryPhotosForFalla({
-      commission: commission || null,
-      year,
-      motto: motto || null,
-      artist: artist || null,
-      seedImageUrl,
-      seedPageUrl,
-      seedSourceLabel,
-      serpApiKey,
-      limit: 6,
-    });
-    res.json({ photos });
-  } catch {
-    res.json({ photos: [] });
+    res.json({ photos: preVerifiedPhotos.filter((p) => !isBlockedPhoto(p)) });
   }
 });
 
@@ -931,10 +905,18 @@ app.get('/api/database/catalog', (req, res) => {
 });
 
 app.get('/api/database/archive', (_req, res) => {
+  if (IS_PRODUCTION_HOST) {
+    res.status(403).json({ error: 'Operación administrativa no disponible públicamente.' });
+    return;
+  }
   res.json({ entries: listArchivedFallas(100), stats: getDatabaseStats() });
 });
 
 app.post('/api/database/archive', (req, res) => {
+  if (IS_PRODUCTION_HOST) {
+    res.status(403).json({ error: 'Operación administrativa no disponible públicamente.' });
+    return;
+  }
   const body = req.body as {
     year?: number | null;
     artist?: string | null;
@@ -979,6 +961,10 @@ app.post('/api/database/archive', (req, res) => {
 });
 
 app.delete('/api/database/archive/:id', (req, res) => {
+  if (IS_PRODUCTION_HOST) {
+    res.status(403).json({ error: 'Operación administrativa no disponible públicamente.' });
+    return;
+  }
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'ID inválido.' });
@@ -1194,6 +1180,49 @@ app.post('/api/reject-match', (req, res) => {
 
     if (saved) {
       pushCommunityRejectionToTurso(saved).catch(() => {
+        // Silent background Turso sync
+      });
+    }
+
+    res.json({ ok: true, count: saved?.rejectionsCount ?? 0 });
+  } catch {
+    res.status(500).json({ ok: false });
+  }
+});
+
+// --- Anti-Troll Persistent Gallery Photo Rejections ("No es esta falla" in Lightbox) ---
+app.post('/api/reject-gallery-photo', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      commission?: string | null;
+      year?: number | null;
+      imageUrl?: string | null;
+    };
+    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+    if (!imageUrl || !isSafePublicImageUrl(imageUrl)) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+
+    const salt = process.env.VOTER_HASH_SALT || 'identificador-fallas-v1';
+    const voterHash = crypto
+      .createHash('sha256')
+      .update(`${salt}:${req.ip || 'local'}`)
+      .digest('hex')
+      .slice(0, 24);
+
+    const saved = recordGalleryPhotoRejection({
+      commission: typeof body.commission === 'string' ? body.commission : null,
+      year:
+        typeof body.year === 'number' && Number.isInteger(body.year) && body.year >= 1850 && body.year <= 2100
+          ? body.year
+          : null,
+      imageUrl,
+      voterHash,
+    });
+
+    if (saved) {
+      pushGalleryPhotoRejectionToTurso(saved).catch(() => {
         // Silent background Turso sync
       });
     }

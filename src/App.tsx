@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, RefreshCw, Settings } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Header } from './components/Header';
 import { UploadZone } from './components/UploadZone';
 import { ResultCard } from './components/ResultCard';
 import { HistoryPanel } from './components/HistoryPanel';
-import { SettingsModal } from './components/SettingsModal';
 import { DatabaseDrawer } from './components/DatabaseDrawer';
 import { AboutBadge } from './components/AboutBadge';
 import { EXAMPLE_FALLAS, getExampleResult, type ExampleFalla } from './data/examples';
 import { getTranslations, LANGUAGE_OPTIONS, type Translations } from './i18n';
 import type {
-  ClientSettings,
   DatabaseStats,
-  FallaCategory,
   FallaIdentification,
   GalleryPhoto,
   HistoryEntry,
@@ -23,14 +20,7 @@ import type {
   VisualCandidate,
 } from './types';
 import { prepareImageFile } from './utils/image';
-import {
-  loadHistory,
-  loadLanguage,
-  loadSettings,
-  saveHistory,
-  saveLanguage,
-  saveSettings,
-} from './utils/storage';
+import { loadHistory, loadLanguage, saveHistory, saveLanguage } from './utils/storage';
 
 interface AppErrorState {
   code?: string;
@@ -52,11 +42,12 @@ function resolveLocalizedErrorMessage(err: AppErrorState, t: Translations): stri
   if (code === 'RATE_LIMIT' || /rate limit|quota|too many requests|429/i.test(msg)) {
     return t.errorRateLimit;
   }
-  if (code === 'INVALID_API_KEY' || /api key not valid|invalid api key/i.test(msg)) {
-    return t.errorInvalidApiKey;
-  }
-  if (code === 'MISSING_API_KEY') {
-    return t.errorMissingApiKey;
+  if (
+    code === 'INVALID_API_KEY' ||
+    code === 'MISSING_API_KEY' ||
+    /api key not valid|invalid api key/i.test(msg)
+  ) {
+    return t.serviceUnavailableError;
   }
   if (code === 'EMPTY_RESPONSE') {
     return t.errorEmptyResponse;
@@ -72,20 +63,19 @@ function resolveLocalizedErrorMessage(err: AppErrorState, t: Translations): stri
 
 export function App() {
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
-  const [settings, setSettings] = useState<ClientSettings>(() => loadSettings());
-  const [serverConfig, setServerConfig] = useState<ServerConfigResponse | null>(null);
   const [dbStats, setDbStats] = useState<DatabaseStats | null>(null);
 
   const [image, setImage] = useState<PreparedImage | null>(null);
   const [userHint, setUserHint] = useState('');
   const [lastAnalyzedHint, setLastAnalyzedHint] = useState('');
-  const [useExifHints, setUseExifHints] = useState(settings.useExifHints);
-  const [lastAnalyzedExif, setLastAnalyzedExif] = useState(settings.useExifHints);
+  const [useExifHints, setUseExifHints] = useState(true);
+  const [lastAnalyzedExif, setLastAnalyzedExif] = useState(true);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [errorState, setErrorState] = useState<AppErrorState | null>(null);
   const [result, setResult] = useState<FallaIdentification | null>(null);
   const [activeExample, setActiveExample] = useState<ExampleFalla | null>(null);
+  const [viewingHistory, setViewingHistory] = useState(false);
   const [rejectedCandidates, setRejectedCandidates] = useState<RejectedCandidate[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const translationCacheRef = useRef<Map<string, FallaIdentification>>(new Map());
@@ -94,7 +84,6 @@ export function App() {
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [databaseOpen, setDatabaseOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const t = getTranslations(language);
 
@@ -110,15 +99,10 @@ export function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data: ServerConfigResponse | null) => {
         if (!active || !data) return;
-        setServerConfig(data);
         setDbStats(data.database);
-        setSettings((prev) => ({
-          ...prev,
-          geminiModel: prev.geminiModel || data.gemini.defaultModel,
-        }));
       })
       .catch(() => {
-        // Backend might still be starting up
+        // Backend might still be waking up on free tier
       });
     return () => {
       active = false;
@@ -143,14 +127,10 @@ export function App() {
 
     const reqId = ++latestLangRequestRef.current;
     const sourceResult = result;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (settings.geminiApiKey.trim()) {
-      headers['X-API-Key'] = settings.geminiApiKey.trim();
-    }
 
     fetch('/api/translate-result', {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         targetLanguage: nextLang,
         result: sourceResult,
@@ -219,17 +199,11 @@ export function App() {
       });
   };
 
-  const handleSaveSettings = (next: ClientSettings) => {
-    setSettings(next);
-    setUseExifHints(next.useExifHints);
-    saveSettings(next);
-    setErrorState(null);
-  };
-
   const handleFileSelected = useCallback(
     async (file: File) => {
       setErrorState(null);
       setActiveExample(null);
+      setViewingHistory(false);
       setResult(null);
       setUserHint('');
       setLastAnalyzedHint('');
@@ -249,7 +223,7 @@ export function App() {
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (settingsOpen || historyOpen || databaseOpen) return;
+      if (historyOpen || databaseOpen) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -268,45 +242,29 @@ export function App() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [handleFileSelected, settingsOpen, historyOpen, databaseOpen]);
-
-  const activeKeyInBrowser = settings.geminiApiKey.trim();
-  const activeKeyOnServer = Boolean(serverConfig?.gemini.configuredOnServer);
-  const apiConfigured = Boolean(activeKeyInBrowser || activeKeyOnServer || serverConfig === null);
+  }, [handleFileSelected, historyOpen, databaseOpen]);
 
   const runAnalyze = async (
     skipLocalMatch = false,
     extraRejected?: RejectedCandidate[]
   ) => {
-    if (!image) return;
+    if (!image || activeExample || viewingHistory || !image.base64) return;
     setErrorState(null);
-    setActiveExample(null);
     setIsAnalyzing(true);
 
     const effectiveRejected = extraRejected ?? [];
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (activeKeyInBrowser) {
-        headers['X-API-Key'] = activeKeyInBrowser;
-      }
-      if (settings.serpApiKey.trim()) {
-        headers['X-SerpApi-Key'] = settings.serpApiKey.trim();
-      }
-
       const response = await fetch('/api/identify', {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           imageBase64: image.base64,
           lensImageBase64: image.lensBase64,
           mimeType: image.mimeType,
           language,
-          model: settings.geminiModel,
-          useSearchGrounding: settings.useSearchGrounding,
-          useSerpApiLens: settings.useSerpApiLens,
+          useSearchGrounding: true,
+          useSerpApiLens: true,
           skipLocalMatch,
           userHint: userHint.trim() || undefined,
           exifHints: useExifHints && image.exif ? image.exif : undefined,
@@ -325,9 +283,6 @@ export function App() {
           'error' in payload && payload.error
             ? payload.error
             : `${t.serverConnectError} (HTTP ${response.status})`;
-        if (errCode === 'MISSING_API_KEY') {
-          setSettingsOpen(true);
-        }
         setErrorState({ code: errCode, message: errMsg });
         return;
       }
@@ -361,35 +316,11 @@ export function App() {
     }
   };
 
-  const handleSaveToArchive = async (payload: {
-    year: number | null;
-    artist: string | null;
-    commission: string;
-    motto: string | null;
-    category: FallaCategory;
-    section: string | null;
-  }) => {
-    if (!image) return;
-    const res = await fetch('/api/database/archive', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...payload,
-        thumbDataUrl: image.thumbDataUrl,
-        visualSignature: image.visualSignature,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || t.saveErrorFallback);
-    }
-    if (data.stats) setDbStats(data.stats);
-  };
-
   const handleClearImage = () => {
     setImage(null);
     setResult(null);
     setActiveExample(null);
+    setViewingHistory(false);
     setUserHint('');
     setLastAnalyzedHint('');
     setRejectedCandidates([]);
@@ -481,13 +412,9 @@ export function App() {
 
     // Record anti-troll server-verified community confirmation (grows cloud catalog organically!)
     if (image && candidate.commission && candidate.referenceImageUrl) {
-      const confirmHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (activeKeyInBrowser) {
-        confirmHeaders['X-API-Key'] = activeKeyInBrowser;
-      }
       fetch('/api/confirm-match', {
         method: 'POST',
-        headers: confirmHeaders,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           year: candidate.year,
           artist: candidate.artist,
@@ -512,19 +439,9 @@ export function App() {
 
     // Fetch & visually filter additional full-size photos of THIS exact falla
     setGalleryLoading(true);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (activeKeyInBrowser) {
-      headers['X-API-Key'] = activeKeyInBrowser;
-    }
-    if (settings.serpApiKey.trim()) {
-      headers['X-SerpApi-Key'] = settings.serpApiKey.trim();
-    }
-
     fetch('/api/falla-gallery', {
       method: 'POST',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         commission: candidate.commission,
         year: candidate.year,
@@ -566,7 +483,7 @@ export function App() {
   };
 
   const handleRejectCandidate = (candidate: VisualCandidate) => {
-    if (!image || activeExample) return;
+    if (!image || activeExample || viewingHistory) return;
     fetch('/api/reject-match', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -582,6 +499,48 @@ export function App() {
     });
   };
 
+  const handleRejectGalleryPhoto = (photo: GalleryPhoto) => {
+    if (!result || activeExample) return;
+    const targetCommission = result.commission;
+    const targetYear = result.year;
+
+    // 1. Immediately remove the flagged photo from the gallery in UI & local history
+    setResult((prev) => {
+      if (!prev) return prev;
+      const nextGallery = (prev.confirmedGallery ?? []).filter(
+        (p) => p.imageUrl !== photo.imageUrl && p.fullImageUrl !== photo.imageUrl
+      );
+      const updated: FallaIdentification = { ...prev, confirmedGallery: nextGallery };
+      setHistory((hist) => {
+        const next = hist.map((entry) =>
+          entry.result.analyzedAt === prev.analyzedAt ? { ...entry, result: updated } : entry
+        );
+        saveHistory(next);
+        return next;
+      });
+      return updated;
+    });
+
+    // 2. Persist rejection to SQLite + Turso (anti-troll: hidden immediately for this user, globally at >=2 voters)
+    const urlsToFlag = [photo.imageUrl];
+    if (photo.fullImageUrl && photo.fullImageUrl !== photo.imageUrl) {
+      urlsToFlag.push(photo.fullImageUrl);
+    }
+    for (const url of urlsToFlag) {
+      fetch('/api/reject-gallery-photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          commission: targetCommission,
+          year: targetYear,
+          imageUrl: url,
+        }),
+      }).catch(() => {
+        // Silent background Turso persistence
+      });
+    }
+  };
+
   const handleKeepSearching = (newlyRejected: RejectedCandidate[]) => {
     const merged = [...rejectedCandidates, ...newlyRejected].slice(0, 12);
     setRejectedCandidates(merged);
@@ -592,6 +551,7 @@ export function App() {
     const proxiedUrl = `/api/image-proxy?url=${encodeURIComponent(example.photoUrl)}`;
     setErrorState(null);
     setActiveExample(example);
+    setViewingHistory(false);
     setRejectedCandidates([]);
     setUserHint('');
     setLastAnalyzedHint('');
@@ -602,8 +562,8 @@ export function App() {
       lensBase64: '',
       previewUrl: proxiedUrl,
       thumbDataUrl: proxiedUrl,
-      width: 640,
-      height: 480,
+      width: 500,
+      height: 375,
       exif: null,
       visualSignature: { dHash: '0000000000000000', colorVec: new Array(192).fill(0) },
     });
@@ -613,11 +573,15 @@ export function App() {
   const handleSelectHistory = (entry: HistoryEntry) => {
     setErrorState(null);
     setActiveExample(null);
+    setViewingHistory(true);
+    setRejectedCandidates([]);
+    setUserHint('');
+    setLastAnalyzedHint('');
     setImage({
       fileName: entry.fileName,
       mimeType: 'image/jpeg',
-      base64: entry.thumbDataUrl.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, ''),
-      lensBase64: entry.thumbDataUrl.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, ''),
+      base64: '',
+      lensBase64: '',
       previewUrl: entry.thumbDataUrl,
       thumbDataUrl: entry.thumbDataUrl,
       width: 280,
@@ -649,12 +613,10 @@ export function App() {
         t={t}
         language={language}
         onLanguageChange={handleLanguageChange}
-        apiConfigured={apiConfigured}
         historyCount={history.length}
         onResetHome={handleClearImage}
         onOpenDatabase={() => setDatabaseOpen(true)}
         onOpenHistory={() => setHistoryOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <main className="container main-content">
@@ -665,31 +627,13 @@ export function App() {
           </section>
         )}
 
-        {!apiConfigured && (
-          <div className="notice-banner warning">
-            <AlertTriangle size={17} className="notice-icon" />
-            <div className="notice-body">
-              <strong>{t.missingKeyBannerTitle}</strong>
-              <p>{t.missingKeyBannerBody}</p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings size={14} />
-              {t.openSettings}
-            </button>
-          </div>
-        )}
-
         {errorState && (
           <div className="notice-banner error" role="alert">
             <AlertTriangle size={17} className="notice-icon" />
             <div className="notice-body">
               <p>{resolveLocalizedErrorMessage(errorState, t)}</p>
             </div>
-            {image && !isAnalyzing && (
+            {image && !activeExample && !viewingHistory && !isAnalyzing && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -707,10 +651,15 @@ export function App() {
             <div className={showSplitLayout ? 'workspace-left' : 'workspace-center'}>
               <UploadZone
                 t={t}
+                language={language}
                 image={image}
                 hasResult={Boolean(result)}
+                isExample={Boolean(activeExample)}
+                isHistoryView={viewingHistory}
                 canReanalyzeWithChanges={
-                  userHint.trim() !== lastAnalyzedHint || useExifHints !== lastAnalyzedExif
+                  !activeExample &&
+                  !viewingHistory &&
+                  (userHint.trim() !== lastAnalyzedHint || useExifHints !== lastAnalyzedExif)
                 }
                 userHint={userHint}
                 onUserHintChange={setUserHint}
@@ -733,14 +682,15 @@ export function App() {
                 result={result}
                 image={image}
                 isExample={Boolean(activeExample)}
+                isHistoryView={viewingHistory}
                 isAnalyzing={isAnalyzing}
                 galleryLoading={galleryLoading}
                 onNewAnalysis={handleClearImage}
                 onForceAiReanalyze={() => void runAnalyze(true, rejectedCandidates)}
                 onConfirmCandidate={handleConfirmCandidate}
                 onRejectCandidate={handleRejectCandidate}
+                onRejectGalleryPhoto={handleRejectGalleryPhoto}
                 onKeepSearching={handleKeepSearching}
-                onSaveToArchive={handleSaveToArchive}
               />
             </div>
           )}
@@ -765,17 +715,6 @@ export function App() {
         onDelete={handleDeleteHistory}
         onClearAll={handleClearHistory}
       />
-
-      {settingsOpen && (
-        <SettingsModal
-          open={settingsOpen}
-          t={t}
-          settings={settings}
-          serverConfig={serverConfig}
-          onSave={handleSaveSettings}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
 
       <AboutBadge t={t} language={language} />
     </div>
