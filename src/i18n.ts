@@ -158,6 +158,11 @@ export interface Translations {
   galleryTitle: string;
   galleryLoading: string;
   sketchTag: string;
+  errorHighDemand: string;
+  errorRateLimit: string;
+  errorInvalidApiKey: string;
+  errorEmptyResponse: string;
+  errorMissingApiKey: string;
 }
 
 const ES: Translations = {
@@ -322,6 +327,16 @@ const ES: Translations = {
   galleryTitle: 'Fotos de esta falla',
   galleryLoading: 'Buscando más fotos…',
   sketchTag: 'Boceto',
+  errorHighDemand:
+    'El servicio de IA está teniendo mucha demanda en este momento. Es temporal; inténtalo de nuevo en unos segundos.',
+  errorRateLimit:
+    'Se ha alcanzado el límite temporal de peticiones. Espera unos segundos e inténtalo de nuevo.',
+  errorInvalidApiKey:
+    'La clave API de Gemini no es válida o no tiene permisos. Revísala en Ajustes.',
+  errorEmptyResponse:
+    'No se pudo obtener un análisis para esta imagen. Prueba de nuevo o con otra foto.',
+  errorMissingApiKey:
+    'Falta configurar la clave API de Gemini en Ajustes para analizar imágenes.',
 };
 
 const VA: Translations = {
@@ -486,6 +501,16 @@ const VA: Translations = {
   galleryTitle: 'Fotos d’esta falla',
   galleryLoading: 'Buscant més fotos…',
   sketchTag: 'Esbós',
+  errorHighDemand:
+    'El servici d’IA té molta demanda en este moment. És temporal; torna-ho a intentar en uns segons.',
+  errorRateLimit:
+    'S’ha arribat al límit temporal de peticions. Espera uns segons i torna-ho a provar.',
+  errorInvalidApiKey:
+    'La clau API de Gemini no és vàlida o no té permisos. Revisa-la en Ajustos.',
+  errorEmptyResponse:
+    'No s’ha pogut obtindre una anàlisi per a esta imatge. Prova de nou o amb una altra foto.',
+  errorMissingApiKey:
+    'Falta configurar la clau API de Gemini en Ajustos per a analitzar imatges.',
 };
 
 const EN: Translations = {
@@ -650,6 +675,16 @@ const EN: Translations = {
   galleryTitle: 'Photos of this falla',
   galleryLoading: 'Loading more photos…',
   sketchTag: 'Sketch',
+  errorHighDemand:
+    'The AI service is currently experiencing high demand. This is temporary—please try again in a few seconds.',
+  errorRateLimit:
+    'The temporary request limit has been reached. Please wait a few seconds and try again.',
+  errorInvalidApiKey:
+    'The Gemini API key is invalid or lacks permissions. Please check it in Settings.',
+  errorEmptyResponse:
+    'Could not get an analysis for this image. Please try again or upload another photo.',
+  errorMissingApiKey:
+    'Please configure a Gemini API key in Settings to analyze photos.',
 };
 
 const FR: Translations = {
@@ -814,6 +849,16 @@ const FR: Translations = {
   galleryTitle: 'Photos de cette falla',
   galleryLoading: 'Recherche d’autres photos…',
   sketchTag: 'Esquisse',
+  errorHighDemand:
+    'Le service d’IA connaît actuellement une forte demande. C’est temporaire, veuillez réessayer dans quelques secondes.',
+  errorRateLimit:
+    'La limite temporaire de requêtes a été atteinte. Veuillez patienter quelques secondes et réessayer.',
+  errorInvalidApiKey:
+    'La clé API Gemini n’est pas valide ou manque d’autorisations. Vérifiez-la dans Réglages.',
+  errorEmptyResponse:
+    'Impossible d’obtenir une analyse pour cette image. Réessayez ou importez une autre photo.',
+  errorMissingApiKey:
+    'Veuillez configurer une clé API Gemini dans Réglages pour analyser les photos.',
 };
 
 const DE: Translations = {
@@ -978,6 +1023,16 @@ const DE: Translations = {
   galleryTitle: 'Fotos dieser Falla',
   galleryLoading: 'Weitere Fotos werden geladen…',
   sketchTag: 'Entwurf',
+  errorHighDemand:
+    'Der KI-Dienst ist derzeit stark ausgelastet. Das ist vorübergehend – bitte versuche es in einigen Sekunden erneut.',
+  errorRateLimit:
+    'Das vorübergehende Anfragelimit wurde erreicht. Bitte warte einige Sekunden und versuche es erneut.',
+  errorInvalidApiKey:
+    'Der Gemini-API-Schlüssel ist ungültig oder hat keine Berechtigung. Bitte prüfe ihn in den Einstellungen.',
+  errorEmptyResponse:
+    'Für dieses Bild konnte keine Analyse erstellt werden. Bitte versuche es erneut oder wähle ein anderes Foto.',
+  errorMissingApiKey:
+    'Bitte konfiguriere einen Gemini-API-Schlüssel in den Einstellungen, um Fotos zu analysieren.',
 };
 
 const IT: Translations = {
@@ -1142,6 +1197,16 @@ const IT: Translations = {
   galleryTitle: 'Foto di questa falla',
   galleryLoading: 'Caricamento altre foto…',
   sketchTag: 'Bozzetto',
+  errorHighDemand:
+    'Il servizio di IA sta registrando un’elevata richiesta in questo momento. È temporaneo: riprova tra qualche secondo.',
+  errorRateLimit:
+    'È stato raggiunto il limite temporaneo di richieste. Attendi qualche secondo e riprova.',
+  errorInvalidApiKey:
+    'La chiave API di Gemini non è valida o non dispone dei permessi. Controllala nelle Impostazioni.',
+  errorEmptyResponse:
+    'Impossibile ottenere un’analisi per questa immagine. Riprova o carica un’altra foto.',
+  errorMissingApiKey:
+    'Configura una chiave API Gemini nelle Impostazioni per analizzare le foto.',
 };
 
 const TRANSLATIONS_MAP: Record<Language, Translations> = {

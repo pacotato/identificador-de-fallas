@@ -29,6 +29,98 @@ import type {
   VisualMatchVerdict,
 } from './types.js';
 
+const PROVIDER_ERROR_MESSAGES: Record<
+  Language,
+  {
+    HIGH_DEMAND: string;
+    RATE_LIMIT: string;
+    INVALID_API_KEY: string;
+    EMPTY_RESPONSE: string;
+    GEMINI_ERROR: string;
+  }
+> = {
+  es: {
+    HIGH_DEMAND:
+      'El servicio de IA está teniendo mucha demanda en este momento. Es temporal; inténtalo de nuevo en unos segundos.',
+    RATE_LIMIT:
+      'Se ha alcanzado el límite temporal de peticiones de IA. Espera unos segundos e inténtalo de nuevo.',
+    INVALID_API_KEY:
+      'La clave API de Gemini no es válida o no tiene permisos. Revísala en Ajustes.',
+    EMPTY_RESPONSE:
+      'No se pudo obtener un análisis para esta imagen. Prueba de nuevo o con otra foto.',
+    GEMINI_ERROR:
+      'No se pudo completar el análisis con IA en este momento. Inténtalo de nuevo en unos segundos.',
+  },
+  va: {
+    HIGH_DEMAND:
+      'El servici d’IA té molta demanda en este moment. És temporal; torna-ho a intentar en uns segons.',
+    RATE_LIMIT:
+      'S’ha arribat al límit temporal de peticions d’IA. Espera uns segons i torna-ho a provar.',
+    INVALID_API_KEY:
+      'La clau API de Gemini no és vàlida o no té permisos. Revisa-la en Ajustos.',
+    EMPTY_RESPONSE:
+      'No s’ha pogut obtindre una anàlisi per a esta imatge. Prova de nou o amb una altra foto.',
+    GEMINI_ERROR:
+      'No s’ha pogut completar l’anàlisi amb IA en este moment. Torna-ho a provar en uns segons.',
+  },
+  en: {
+    HIGH_DEMAND:
+      'The AI service is currently experiencing high demand. This is temporary—please try again in a few seconds.',
+    RATE_LIMIT:
+      'The temporary AI request limit has been reached. Please wait a few seconds and try again.',
+    INVALID_API_KEY:
+      'The Gemini API key is invalid or lacks permissions. Please check it in Settings.',
+    EMPTY_RESPONSE:
+      'Could not get an analysis for this image. Please try again or upload another photo.',
+    GEMINI_ERROR:
+      'Could not complete the AI analysis right now. Please try again in a few seconds.',
+  },
+  fr: {
+    HIGH_DEMAND:
+      'Le service d’IA connaît actuellement une forte demande. C’est temporaire, veuillez réessayer dans quelques secondes.',
+    RATE_LIMIT:
+      'La limite temporaire de requêtes d’IA a été atteinte. Veuillez patienter quelques secondes et réessayer.',
+    INVALID_API_KEY:
+      'La clé API Gemini n’est pas valide ou manque d’autorisations. Vérifiez-la dans Réglages.',
+    EMPTY_RESPONSE:
+      'Impossible d’obtenir une analyse pour cette image. Réessayez ou importez une autre photo.',
+    GEMINI_ERROR:
+      'Impossible de terminer l’analyse par IA pour le moment. Veuillez réessayer dans quelques secondes.',
+  },
+  de: {
+    HIGH_DEMAND:
+      'Der KI-Dienst ist derzeit stark ausgelastet. Das ist vorübergehend – bitte versuche es in einigen Sekunden erneut.',
+    RATE_LIMIT:
+      'Das vorübergehende KI-Anfragelimit wurde erreicht. Bitte warte einige Sekunden und versuche es erneut.',
+    INVALID_API_KEY:
+      'Der Gemini-API-Schlüssel ist ungültig oder hat keine Berechtigung. Bitte prüfe ihn in den Einstellungen.',
+    EMPTY_RESPONSE:
+      'Für dieses Bild konnte keine Analyse erstellt werden. Bitte versuche es erneut oder wähle ein anderes Foto.',
+    GEMINI_ERROR:
+      'Die KI-Analyse konnte derzeit nicht abgeschlossen werden. Bitte versuche es in einigen Sekunden erneut.',
+  },
+  it: {
+    HIGH_DEMAND:
+      'Il servizio di IA sta registrando un’elevata richiesta in questo momento. È temporaneo: riprova tra qualche secondo.',
+    RATE_LIMIT:
+      'È stato raggiunto il limite temporaneo di richieste IA. Attendi qualche secondo e riprova.',
+    INVALID_API_KEY:
+      'La chiave API di Gemini non è valida o non dispone dei permessi. Controllala nelle Impostazioni.',
+    EMPTY_RESPONSE:
+      'Impossibile ottenere un’analisi per questa immagine. Riprova o carica un’altra foto.',
+    GEMINI_ERROR:
+      'Impossibile completare l’analisi IA in questo momento. Riprova tra qualche secondo.',
+  },
+};
+
+export function localizeProviderError(
+  code: 'HIGH_DEMAND' | 'RATE_LIMIT' | 'INVALID_API_KEY' | 'EMPTY_RESPONSE' | 'GEMINI_ERROR',
+  language: Language
+): string {
+  const dict = PROVIDER_ERROR_MESSAGES[language] ?? PROVIDER_ERROR_MESSAGES.es;
+  return dict[code];
+}
+
 export class ProviderError extends Error {
   status: number;
   code: string;
@@ -179,31 +271,42 @@ async function callGeminiOnce(
   const data = (await response.json().catch(() => ({}))) as GeminiResponse;
 
   if (!response.ok) {
-    const msg = data.error?.message ?? `Error de Gemini (HTTP ${response.status})`;
+    const msg = data.error?.message ?? `Gemini error (HTTP ${response.status})`;
     if (
       response.status === 401 ||
       (response.status === 403 && msg.toLowerCase().includes('api key')) ||
       msg.toLowerCase().includes('api key not valid')
     ) {
       throw new ProviderError(
-        'La clave API de Gemini no es válida o no tiene permisos. Revísala en Ajustes o en el archivo .env.',
+        localizeProviderError('INVALID_API_KEY', params.language),
         401,
         'INVALID_API_KEY'
       );
     }
     if (response.status === 429) {
-      const shortDetail = msg.slice(0, 220);
       throw new ProviderError(
-        `Límite de cuota en Gemini (${modelName}${withGrounding ? ' + Google Search' : ''}). Detalle: ${shortDetail}`,
+        localizeProviderError('RATE_LIMIT', params.language),
         429,
         'RATE_LIMIT'
+      );
+    }
+    const isHighDemand =
+      response.status === 503 ||
+      response.status === 500 ||
+      data.error?.status === 'UNAVAILABLE' ||
+      /high demand|overloaded|temporarily unavailable|try again later|spikes in demand/i.test(msg);
+    if (isHighDemand) {
+      throw new ProviderError(
+        localizeProviderError('HIGH_DEMAND', params.language),
+        503,
+        'HIGH_DEMAND'
       );
     }
     const isModelUnavailable =
       response.status === 404 ||
       /no longer available|not found|not supported|deprecated/i.test(msg);
     throw new ProviderError(
-      msg,
+      isModelUnavailable ? msg : localizeProviderError('GEMINI_ERROR', params.language),
       response.status,
       isModelUnavailable ? 'MODEL_UNAVAILABLE' : 'GEMINI_ERROR'
     );
@@ -217,7 +320,7 @@ async function callGeminiOnce(
 
   if (!rawText) {
     throw new ProviderError(
-      'Gemini no devolvió texto de análisis para esta imagen. Prueba con otra foto o desactiva la búsqueda web.',
+      localizeProviderError('EMPTY_RESPONSE', params.language),
       502,
       'EMPTY_RESPONSE'
     );
@@ -317,7 +420,10 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
         }
         continue;
       }
-      if (err instanceof ProviderError && err.code === 'RATE_LIMIT') {
+      if (
+        err instanceof ProviderError &&
+        (err.code === 'RATE_LIMIT' || err.code === 'HIGH_DEMAND')
+      ) {
         continue;
       }
       throw err;
@@ -326,7 +432,77 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
 
   throw lastErr instanceof Error
     ? lastErr
-    : new ProviderError('No se encontró un modelo de Gemini disponible.', 502, 'GEMINI_ERROR');
+    : new ProviderError(
+        localizeProviderError('GEMINI_ERROR', params.language),
+        502,
+        'GEMINI_ERROR'
+      );
+}
+
+const TARGET_LANGUAGE_NAMES: Record<Language, string> = {
+  es: 'Spanish (Español)',
+  va: 'Valencian (Valencià)',
+  en: 'English',
+  fr: 'French (Français)',
+  de: 'German (Deutsch)',
+  it: 'Italian (Italiano)',
+};
+
+/**
+ * Translates the dynamic descriptive fields of an existing FallaIdentification JSON
+ * into a new UI language when the user switches languages on screen.
+ * Keeps proper names (artists, commissions, mottos, years) intact.
+ */
+export async function translateResultFieldsWithGemini(params: {
+  apiKey: string;
+  targetLanguage: Language;
+  payload: Record<string, unknown>;
+}): Promise<Record<string, unknown> | null> {
+  const targetName = TARGET_LANGUAGE_NAMES[params.targetLanguage] ?? 'Spanish';
+  const prompt = `Translate ALL string values in the following JSON object into natural, accurate ${targetName}.
+Rules:
+- Preserve the EXACT JSON structure, keys, arrays, nulls, and types.
+- Keep official proper nouns of València Fallas commissions, artists, street names, and original mottos intact when they appear inside sentences.
+- Output ONLY valid JSON (no markdown fences, no commentary).
+
+INPUT JSON:
+${JSON.stringify(params.payload)}`;
+
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3-flash', 'gemini-2.5-flash-lite'];
+  for (const modelName of models) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!res.ok) {
+        if (res.status === 401) return null;
+        continue;
+      }
+      const data = (await res.json().catch(() => ({}))) as GeminiResponse;
+      const text = (data.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text ?? '')
+        .join('\n')
+        .trim();
+      if (!text) continue;
+      const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+      const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 interface PairCompareResult {

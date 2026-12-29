@@ -48,7 +48,9 @@ import {
   filterGalleryPhotosVisuallyWithGemini,
   identifyWithGemini,
   isCandidateRejected,
+  localizeProviderError,
   ProviderError,
+  translateResultFieldsWithGemini,
   verifyAndAttachVisualCandidates,
 } from './providers.js';
 import type {
@@ -905,24 +907,92 @@ app.delete('/api/database/archive/:id', (req, res) => {
   res.json({ ok: deleted, stats: getDatabaseStats() });
 });
 
+// --- Live UI Language Translation for Displayed Results ---
+
+app.post('/api/translate-result', async (req, res) => {
+  try {
+    const body = req.body as {
+      targetLanguage?: string;
+      result?: Partial<FallaIdentification>;
+    };
+    const VALID_LANGUAGES = new Set<Language>(['es', 'va', 'en', 'fr', 'de', 'it']);
+    const targetLanguage: Language =
+      typeof body?.targetLanguage === 'string' &&
+      VALID_LANGUAGES.has(body.targetLanguage as Language)
+        ? (body.targetLanguage as Language)
+        : 'es';
+
+    const apiKey =
+      req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim() || '';
+    if (!apiKey || !body?.result) {
+      res.status(400).json({ error: 'Missing translation payload or API key' });
+      return;
+    }
+
+    const r = body.result;
+    const payload: Record<string, unknown> = {
+      nonFallaReason: r.nonFallaReason ?? null,
+      summary: r.summary ?? null,
+      uncertainNotice: r.uncertainNotice ?? null,
+      section: r.section ?? null,
+      award: r.award ?? null,
+      visualClues: Array.isArray(r.visualClues) ? r.visualClues : [],
+      alternativesReasons: Array.isArray(r.alternatives)
+        ? r.alternatives.map((a) => a.reason ?? '')
+        : [],
+      candidates: Array.isArray(r.visualCandidates)
+        ? r.visualCandidates.map((c) => ({
+            id: c.id,
+            summary: c.summary ?? '',
+            section: c.section ?? null,
+            award: c.award ?? null,
+            visualMatchReason: c.visualMatchReason ?? null,
+            visualClues: Array.isArray(c.visualClues) ? c.visualClues : [],
+          }))
+        : [],
+    };
+
+    const translated = await translateResultFieldsWithGemini({
+      apiKey,
+      targetLanguage,
+      payload,
+    });
+    if (!translated) {
+      res.status(502).json({ error: localizeProviderError('GEMINI_ERROR', targetLanguage) });
+      return;
+    }
+
+    res.json({ translated });
+  } catch {
+    res.status(500).json({ error: 'Translation failed' });
+  }
+});
+
 // --- Multi-layer 100% Free Identification Pipeline ---
 
 app.post('/api/identify', async (req, res) => {
   try {
+    const VALID_LANGUAGES = new Set<Language>(['es', 'va', 'en', 'fr', 'de', 'it']);
+    const reqBody = req.body as Partial<IdentifyRequest> | undefined;
+    const language: Language =
+      typeof reqBody?.language === 'string' && VALID_LANGUAGES.has(reqBody.language as Language)
+        ? (reqBody.language as Language)
+        : 'es';
+
     const clientIp = req.ip || 'local';
     const usesOwnBrowserKey = Boolean(req.header('x-api-key')?.trim());
     if (!usesOwnBrowserKey) {
       const rl = checkIdentifyRateLimit(clientIp);
       if (!rl.allowed) {
         res.status(429).json({
-          error: `Demasiadas consultas seguidas. Espera ${rl.retryAfterSec}s o añade tu propia clave gratuita en Ajustes IA.`,
+          error: localizeProviderError('RATE_LIMIT', language),
           code: 'RATE_LIMIT',
         });
         return;
       }
     }
 
-    const body = req.body as Partial<IdentifyRequest> | undefined;
+    const body = reqBody;
 
     if (!body?.imageBase64 || typeof body.imageBase64 !== 'string') {
       res.status(400).json({
@@ -937,11 +1007,6 @@ app.post('/api/identify', async (req, res) => {
         ? body.mimeType.toLowerCase()
         : 'image/jpeg';
 
-    const VALID_LANGUAGES = new Set<Language>(['es', 'va', 'en', 'fr', 'de', 'it']);
-    const language: Language =
-      typeof body.language === 'string' && VALID_LANGUAGES.has(body.language as Language)
-        ? (body.language as Language)
-        : 'es';
     const rejectedCandidates: RejectedCandidate[] = Array.isArray(body.rejectedCandidates)
       ? body.rejectedCandidates.slice(0, 12)
       : [];

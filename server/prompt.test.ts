@@ -23,7 +23,7 @@ import {
   isSpecialistFallaUrl,
   rankLensMatches,
 } from './lens.js';
-import { isCandidateRejected } from './providers.js';
+import { isCandidateRejected, localizeProviderError } from './providers.js';
 
 test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
   const raw = `Aquí tienes la ficha:
@@ -550,4 +550,13 @@ test('anti-troll community confirmations reject low AI scores, deduplicate IP vo
   } finally {
     cleanup();
   }
+});
+
+test('localizeProviderError returns localized messages in all 6 languages', () => {
+  assert.match(localizeProviderError('HIGH_DEMAND', 'es'), /demanda/i);
+  assert.match(localizeProviderError('HIGH_DEMAND', 'va'), /servici d’IA/i);
+  assert.match(localizeProviderError('HIGH_DEMAND', 'en'), /high demand/i);
+  assert.match(localizeProviderError('HIGH_DEMAND', 'fr'), /forte demande/i);
+  assert.match(localizeProviderError('HIGH_DEMAND', 'de'), /stark ausgelastet/i);
+  assert.match(localizeProviderError('HIGH_DEMAND', 'it'), /elevata richiesta/i);
 });

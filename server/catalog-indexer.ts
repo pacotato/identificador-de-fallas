@@ -516,7 +516,7 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
 
     await runWithConcurrency(
       candidates,
-      3,
+      4,
       async (item) => {
         const buf = await fetchImageBuffer(item.thumbUrl);
         progress.processed += 1;
@@ -544,7 +544,7 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
           // Skip undecodable thumbnails
         }
       },
-      220
+      140
     );
 
     const stats = getDatabaseStats();
@@ -1207,6 +1207,13 @@ export async function syncWikipediaHistoricalCatalog(): Promise<{
       url: 'https://raw.githubusercontent.com/ElliotLuque/exercise-2-javascript/master/resources/fallas.json',
       sourcePage: 'https://valencia.opendatasoft.com/explore/dataset/falles-fallas/',
       kind: 'geojson',
+    },
+    {
+      year: 2017,
+      category: 'grande',
+      url: 'https://raw.githubusercontent.com/rixy13/Fallas_Valencia/master/Fallas_json',
+      sourcePage: 'https://valencia.opendatasoft.com/explore/dataset/falles-fallas/',
+      kind: 'array',
     },
   ];
 

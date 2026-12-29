@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Settings } from 'lucide-react';
 import { Header } from './components/Header';
 import { UploadZone } from './components/UploadZone';
@@ -7,7 +7,7 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { DatabaseDrawer } from './components/DatabaseDrawer';
 import { EXAMPLE_FALLAS, getExampleResult, type ExampleFalla } from './data/examples';
-import { getTranslations, LANGUAGE_OPTIONS } from './i18n';
+import { getTranslations, LANGUAGE_OPTIONS, type Translations } from './i18n';
 import type {
   ClientSettings,
   DatabaseStats,
@@ -31,6 +31,41 @@ import {
   saveSettings,
 } from './utils/storage';
 
+interface AppErrorState {
+  code?: string;
+  message: string;
+}
+
+function resolveLocalizedErrorMessage(err: AppErrorState, t: Translations): string {
+  const code = (err.code ?? '').toUpperCase();
+  const msg = err.message ?? '';
+  if (
+    code === 'HIGH_DEMAND' ||
+    /high demand|spikes in demand|overloaded|try again later|temporarily unavailable|503/i.test(msg)
+  ) {
+    return t.errorHighDemand;
+  }
+  if (code === 'RATE_LIMIT' || /rate limit|quota|too many requests|429/i.test(msg)) {
+    return t.errorRateLimit;
+  }
+  if (code === 'INVALID_API_KEY' || /api key not valid|invalid api key/i.test(msg)) {
+    return t.errorInvalidApiKey;
+  }
+  if (code === 'MISSING_API_KEY') {
+    return t.errorMissingApiKey;
+  }
+  if (code === 'EMPTY_RESPONSE') {
+    return t.errorEmptyResponse;
+  }
+  if (code === 'IMAGE_PROCESS_ERROR') {
+    return t.imageProcessError;
+  }
+  if (code === 'SERVER_CONNECT_ERROR' || code === 'INTERNAL_ERROR' || code === 'GEMINI_ERROR') {
+    return t.serverConnectError;
+  }
+  return msg || t.serverConnectError;
+}
+
 export function App() {
   const [language, setLanguage] = useState<Language>(() => loadLanguage());
   const [settings, setSettings] = useState<ClientSettings>(() => loadSettings());
@@ -44,11 +79,13 @@ export function App() {
   const [lastAnalyzedExif, setLastAnalyzedExif] = useState(settings.useExifHints);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<AppErrorState | null>(null);
   const [result, setResult] = useState<FallaIdentification | null>(null);
   const [activeExample, setActiveExample] = useState<ExampleFalla | null>(null);
   const [rejectedCandidates, setRejectedCandidates] = useState<RejectedCandidate[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
+  const translationCacheRef = useRef<Map<string, FallaIdentification>>(new Map());
+  const latestLangRequestRef = useRef<number>(0);
 
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -89,19 +126,105 @@ export function App() {
     saveLanguage(nextLang);
     if (activeExample) {
       setResult(getExampleResult(activeExample, nextLang));
+      return;
     }
+    if (!result) return;
+
+    const cacheKey = `${result.analyzedAt}:${nextLang}`;
+    const cached = translationCacheRef.current.get(cacheKey);
+    if (cached) {
+      setResult(cached);
+      return;
+    }
+
+    const reqId = ++latestLangRequestRef.current;
+    const sourceResult = result;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (settings.geminiApiKey.trim()) {
+      headers['X-API-Key'] = settings.geminiApiKey.trim();
+    }
+
+    fetch('/api/translate-result', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        targetLanguage: nextLang,
+        result: sourceResult,
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { translated?: Record<string, unknown> } | null) => {
+        if (latestLangRequestRef.current !== reqId) return;
+        const tr = data?.translated;
+        if (!tr || typeof tr !== 'object') return;
+
+        const candMap = new Map<string, Record<string, unknown>>();
+        if (Array.isArray(tr.candidates)) {
+          for (const c of tr.candidates as Array<Record<string, unknown>>) {
+            if (typeof c?.id === 'string') candMap.set(c.id, c);
+          }
+        }
+        const altReasons = Array.isArray(tr.alternativesReasons)
+          ? (tr.alternativesReasons as unknown[])
+          : [];
+
+        setResult((prev) => {
+          if (!prev || prev.analyzedAt !== sourceResult.analyzedAt) return prev;
+          const updated: FallaIdentification = {
+            ...prev,
+            nonFallaReason:
+              typeof tr.nonFallaReason === 'string' ? tr.nonFallaReason : prev.nonFallaReason,
+            summary: typeof tr.summary === 'string' ? tr.summary : prev.summary,
+            uncertainNotice:
+              typeof tr.uncertainNotice === 'string' ? tr.uncertainNotice : prev.uncertainNotice,
+            section: typeof tr.section === 'string' ? tr.section : prev.section,
+            award: typeof tr.award === 'string' ? tr.award : prev.award,
+            visualClues:
+              Array.isArray(tr.visualClues) && tr.visualClues.every((x) => typeof x === 'string')
+                ? (tr.visualClues as string[])
+                : prev.visualClues,
+            alternatives: prev.alternatives.map((alt, idx) => ({
+              ...alt,
+              reason: typeof altReasons[idx] === 'string' ? (altReasons[idx] as string) : alt.reason,
+            })),
+            visualCandidates: prev.visualCandidates?.map((cand) => {
+              const tc = candMap.get(cand.id);
+              if (!tc) return cand;
+              return {
+                ...cand,
+                summary: typeof tc.summary === 'string' ? tc.summary : cand.summary,
+                section: typeof tc.section === 'string' ? tc.section : cand.section,
+                award: typeof tc.award === 'string' ? tc.award : cand.award,
+                visualMatchReason:
+                  typeof tc.visualMatchReason === 'string'
+                    ? tc.visualMatchReason
+                    : cand.visualMatchReason,
+                visualClues:
+                  Array.isArray(tc.visualClues) && tc.visualClues.every((x) => typeof x === 'string')
+                    ? (tc.visualClues as string[])
+                    : cand.visualClues,
+              };
+            }),
+          };
+          translationCacheRef.current.set(cacheKey, updated);
+          return updated;
+        });
+      })
+      .catch(() => {
+        // Keep current text silently if offline/rate-limited
+      });
   };
 
   const handleSaveSettings = (next: ClientSettings) => {
     setSettings(next);
     setUseExifHints(next.useExifHints);
     saveSettings(next);
-    setError(null);
+    setErrorState(null);
   };
 
   const handleFileSelected = useCallback(
     async (file: File) => {
-      setError(null);
+      setErrorState(null);
       setActiveExample(null);
       setResult(null);
       setUserHint('');
@@ -111,7 +234,10 @@ export function App() {
         const prepared = await prepareImageFile(file);
         setImage(prepared);
       } catch (err) {
-        setError(err instanceof Error ? err.message : t.imageProcessError);
+        setErrorState({
+          code: 'IMAGE_PROCESS_ERROR',
+          message: err instanceof Error ? err.message : t.imageProcessError,
+        });
       }
     },
     [t.imageProcessError]
@@ -149,7 +275,7 @@ export function App() {
     extraRejected?: RejectedCandidate[]
   ) => {
     if (!image) return;
-    setError(null);
+    setErrorState(null);
     setActiveExample(null);
     setIsAnalyzing(true);
 
@@ -190,17 +316,21 @@ export function App() {
         | { error?: string; code?: string };
 
       if (!response.ok) {
+        const errCode = 'code' in payload ? payload.code : undefined;
         const errMsg =
           'error' in payload && payload.error
             ? payload.error
             : `${t.serverConnectError} (HTTP ${response.status})`;
-        if ('code' in payload && payload.code === 'MISSING_API_KEY') {
+        if (errCode === 'MISSING_API_KEY') {
           setSettingsOpen(true);
         }
-        throw new Error(errMsg);
+        setErrorState({ code: errCode, message: errMsg });
+        return;
       }
 
       const identified = payload as FallaIdentification;
+      translationCacheRef.current.clear();
+      translationCacheRef.current.set(`${identified.analyzedAt}:${language}`, identified);
       setResult(identified);
       setLastAnalyzedHint(userHint.trim());
       setLastAnalyzedExif(useExifHints);
@@ -218,7 +348,10 @@ export function App() {
         return next;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.serverConnectError);
+      setErrorState({
+        code: 'SERVER_CONNECT_ERROR',
+        message: err instanceof Error ? err.message : t.serverConnectError,
+      });
     } finally {
       setIsAnalyzing(false);
     }
@@ -256,7 +389,7 @@ export function App() {
     setUserHint('');
     setLastAnalyzedHint('');
     setRejectedCandidates([]);
-    setError(null);
+    setErrorState(null);
   };
 
   const handleConfirmCandidate = (candidate: VisualCandidate) => {
@@ -308,6 +441,7 @@ export function App() {
     }
 
     const confirmedAnalyzedAt = result?.analyzedAt ?? '';
+    translationCacheRef.current.clear();
 
     setResult((prev) => {
       if (!prev) return prev;
@@ -434,13 +568,13 @@ export function App() {
 
   const handleSelectExample = (example: ExampleFalla) => {
     setImage(null);
-    setError(null);
+    setErrorState(null);
     setActiveExample(example);
     setResult(getExampleResult(example, language));
   };
 
   const handleSelectHistory = (entry: HistoryEntry) => {
-    setError(null);
+    setErrorState(null);
     setActiveExample(null);
     setImage({
       fileName: entry.fileName,
@@ -512,11 +646,11 @@ export function App() {
           </div>
         )}
 
-        {error && (
+        {errorState && (
           <div className="notice-banner error" role="alert">
             <AlertTriangle size={17} className="notice-icon" />
             <div className="notice-body">
-              <p>{error}</p>
+              <p>{resolveLocalizedErrorMessage(errorState, t)}</p>
             </div>
           </div>
         )}

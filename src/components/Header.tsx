@@ -27,40 +27,62 @@ function ValencianCrest() {
     <svg viewBox="0 0 40 40" className="brand-crest-svg" aria-hidden="true">
       <defs>
         <linearGradient id="crest-bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#d4472d" />
-          <stop offset="100%" stopColor="#a72c1c" />
+          <stop offset="0%" stopColor="#cf3d26" />
+          <stop offset="100%" stopColor="#8f1f14" />
         </linearGradient>
-        <linearGradient id="flame-grad" x1="0.5" y1="0" x2="0.5" y2="1">
-          <stop offset="0%" stopColor="#ffe07d" />
-          <stop offset="55%" stopColor="#f6b235" />
-          <stop offset="100%" stopColor="#ffffff" />
+        <linearGradient id="bonfire-outer" x1="0.5" y1="0" x2="0.5" y2="1">
+          <stop offset="0%" stopColor="#ffe580" />
+          <stop offset="52%" stopColor="#ff9a2e" />
+          <stop offset="100%" stopColor="#f2571b" />
+        </linearGradient>
+        <linearGradient id="bonfire-core" x1="0.5" y1="0" x2="0.5" y2="1">
+          <stop offset="0%" stopColor="#fffbe0" />
+          <stop offset="65%" stopColor="#ffd452" />
+          <stop offset="100%" stopColor="#ff9e2c" />
         </linearGradient>
       </defs>
       {/* Ceramic tile medallion */}
       <rect x="1.5" y="1.5" width="37" height="37" rx="11" fill="url(#crest-bg)" />
       {/* Subtle golden azulejo inner diamond frame */}
       <path
-        d="M20 4.5 L35.5 20 L20 35.5 L4.5 20 Z"
+        d="M20 4.2 L35.8 20 L20 35.8 L4.2 20 Z"
         fill="none"
         stroke="#f5c75c"
-        strokeOpacity="0.34"
+        strokeOpacity="0.32"
         strokeWidth="1"
       />
-      {/* Tiny Mediterranean cobalt corner glints */}
-      <circle cx="8" cy="8" r="1.4" fill="#f5c75c" fillOpacity="0.7" />
-      <circle cx="32" cy="8" r="1.4" fill="#f5c75c" fillOpacity="0.7" />
-      <circle cx="8" cy="32" r="1.4" fill="#f5c75c" fillOpacity="0.7" />
-      <circle cx="32" cy="32" r="1.4" fill="#f5c75c" fillOpacity="0.7" />
-      {/* Stylised Cremà flame rising from Valencian arch */}
+      {/* Tiny corner glints */}
+      <circle cx="7.8" cy="7.8" r="1.2" fill="#f5c75c" fillOpacity="0.65" />
+      <circle cx="32.2" cy="7.8" r="1.2" fill="#f5c75c" fillOpacity="0.65" />
+      <circle cx="7.8" cy="32.2" r="1.2" fill="#f5c75c" fillOpacity="0.65" />
+      <circle cx="32.2" cy="32.2" r="1.2" fill="#f5c75c" fillOpacity="0.65" />
+      {/* Rising Cremà sparks/embers */}
+      <circle cx="14.2" cy="10.2" r="1.15" fill="#ffe68a" />
+      <circle cx="26.5" cy="9.4" r="0.95" fill="#ffd86b" />
+      <circle cx="22.8" cy="6.8" r="0.85" fill="#fff3b8" />
+      {/* Crossed timber / pyre base of the falla */}
       <path
-        d="M20.6 8.8 C21.8 14.3 17.3 16.7 17.3 21.1 C17.3 23.6 19.1 25.3 21.2 25.3 C23.6 25.3 25.3 23.1 25.3 19.8 C25.3 18.1 24.7 16.4 23.9 15.1 C27.2 17.5 29.2 21.3 29.2 25.1 C29.2 29.8 25.2 32.8 20 32.8 C14.8 32.8 10.8 29.8 10.8 25.1 C10.8 19.2 15.2 13.7 20.6 8.8 Z"
-        fill="url(#flame-grad)"
+        d="M11 31.2 L29 28.4 M11 28.4 L29 31.2"
+        stroke="#4f120b"
+        strokeWidth="2.4"
+        strokeLinecap="round"
       />
-      {/* Inner warm spark */}
       <path
-        d="M20 21.8 C21.5 24 22.8 25.6 22.8 27.4 C22.8 29.1 21.5 30.3 20 30.3 C18.5 30.3 17.2 29.1 17.2 27.4 C17.2 25.6 18.5 24 20 21.8 Z"
-        fill="#c83e2b"
-        fillOpacity="0.55"
+        d="M11.6 31.1 L28.4 28.5 M11.6 28.5 L28.4 31.1"
+        stroke="#d96b27"
+        strokeOpacity="0.5"
+        strokeWidth="0.9"
+        strokeLinecap="round"
+      />
+      {/* Wide multi-tongued roaring bonfire / Cremà blaze */}
+      <path
+        d="M20.2 8.2 C21.9 12.1 21.4 15.1 23.1 17.2 C24.3 15.4 25.4 13.7 25.2 11.4 C28.1 13.9 29.8 17.4 29.2 21.1 C30.4 20.1 31.1 18.8 31.3 17.6 C32.6 20.2 32.3 24.4 29.5 27.1 C27.2 29.2 23.8 29.9 20 29.9 C16.2 29.9 12.8 29.2 10.5 27.1 C7.7 24.4 7.4 20.2 8.7 17.6 C9 19 9.8 20.3 11 21.1 C10.3 17.3 12 13.8 14.9 11.8 C14.8 14.1 15.7 15.9 17.1 17.2 C16.8 13.5 18 10.4 20.2 8.2 Z"
+        fill="url(#bonfire-outer)"
+      />
+      {/* Bright flickering inner bonfire core */}
+      <path
+        d="M20 15.4 C21.4 18.1 21.5 20.1 22.9 21.5 C23.7 20.3 24.2 19.2 24.3 18.1 C26.2 19.9 26.8 22.8 25.5 25.5 C24.3 27.7 22.2 28.6 20 28.6 C17.8 28.6 15.7 27.7 14.5 25.5 C13.2 22.8 13.8 19.9 15.8 18.2 C15.9 19.4 16.5 20.5 17.3 21.5 C17.8 19.4 18.6 17.2 20 15.4 Z"
+        fill="url(#bonfire-core)"
       />
     </svg>
   );
