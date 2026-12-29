@@ -477,10 +477,10 @@ Return ONLY valid JSON:
         signal: AbortSignal.timeout(15000),
       });
 
-      if (res.status === 429 || res.status === 404) {
+      if (res.status === 401) return null;
+      if (!res.ok) {
         continue;
       }
-      if (!res.ok) return null;
 
       const data = (await res.json()) as GeminiResponse;
       const raw = (data.candidates?.[0]?.content?.parts ?? [])
@@ -868,11 +868,11 @@ Return ONLY valid JSON:
         }),
         signal: AbortSignal.timeout(16000),
       });
-      if (res.status === 429 || res.status === 404) {
-        continue;
+      if (res.status === 401) {
+        return alreadyApproved;
       }
       if (!res.ok) {
-        return alreadyApproved;
+        continue;
       }
       const data = (await res.json()) as GeminiResponse;
       const raw = (data.candidates?.[0]?.content?.parts ?? [])

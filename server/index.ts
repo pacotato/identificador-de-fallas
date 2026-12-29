@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import sharp from 'sharp';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -519,11 +520,26 @@ app.post('/api/falla-gallery', async (req, res) => {
 
     // Visually filter scraped gallery photos with Gemini Vision so ONLY photos of THIS exact falla appear!
     if (geminiApiKey && combined.length > 1) {
-      const refBase64 =
-        (typeof body.userImageBase64 === 'string' && body.userImageBase64.length > 100
-          ? body.userImageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
-          : null) ??
-        (body.seedImageUrl ? await fetchReferenceImageAsBase64(body.seedImageUrl, 384) : null);
+      let refBase64: string | null = null;
+      if (typeof body.userImageBase64 === 'string' && body.userImageBase64.length > 100) {
+        const cleanUserB64 = body.userImageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+        if (cleanUserB64.length > 120_000) {
+          try {
+            const shrunk = await sharp(Buffer.from(cleanUserB64, 'base64'))
+              .rotate()
+              .resize(384, 384, { fit: 'inside', withoutEnlargement: true })
+              .jpeg({ quality: 76 })
+              .toBuffer();
+            refBase64 = shrunk.toString('base64');
+          } catch {
+            refBase64 = cleanUserB64;
+          }
+        } else {
+          refBase64 = cleanUserB64;
+        }
+      } else if (body.seedImageUrl) {
+        refBase64 = await fetchReferenceImageAsBase64(body.seedImageUrl, 384);
+      }
 
       if (refBase64) {
         const preApprovedUrls = [
@@ -532,7 +548,7 @@ app.post('/api/falla-gallery', async (req, res) => {
         ];
         const filtered = await filterGalleryPhotosVisuallyWithGemini({
           referenceImageBase64: refBase64,
-          referenceMimeType: body.userMimeType || 'image/jpeg',
+          referenceMimeType: 'image/jpeg',
           candidates: combined,
           preApprovedUrls,
           commission: commission || null,
