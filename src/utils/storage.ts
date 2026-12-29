@@ -71,7 +71,11 @@ export function loadSettings(): ClientSettings {
       useSerpApiLens: parsed.useSerpApiLens ?? true,
       useExifHints: parsed.useExifHints ?? true,
     };
-    if (merged.geminiModel === 'gemini-2.5-flash' || merged.geminiModel === 'gemini-2.0-flash') {
+    if (
+      merged.geminiModel === 'gemini-2.5-flash' ||
+      merged.geminiModel === 'gemini-2.5-flash-lite' ||
+      merged.geminiModel === 'gemini-2.0-flash'
+    ) {
       merged.geminiModel = 'gemini-3.5-flash-lite';
     }
     return merged;

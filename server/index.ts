@@ -81,7 +81,6 @@ const GEMINI_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
   'gemini-3-flash',
-  'gemini-2.5-flash-lite',
 ];
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -905,6 +904,118 @@ app.delete('/api/database/archive/:id', (req, res) => {
   }
   const deleted = deleteArchivedFalla(id);
   res.json({ ok: deleted, stats: getDatabaseStats() });
+});
+
+// --- Feedback Anti-Spam & Email Delivery (matches Bingo Musical & Truc Valenciano) ---
+const FEEDBACK_WINDOW_MS = 15 * 60 * 1000;
+const FEEDBACK_MAX_PER_IP = 3;
+const feedbackBuckets = new Map<string, number[]>();
+
+function sanitizeFeedbackMessage(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, 1000);
+}
+
+app.post('/api/feedback', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    type?: unknown;
+    message?: unknown;
+    lang?: unknown;
+    website?: unknown;
+  };
+
+  if (typeof body.website === 'string' && body.website.trim().length > 0) {
+    res.json({ ok: true });
+    return;
+  }
+
+  const type = body.type === 'bug' ? 'bug' : 'suggestion';
+  const message = sanitizeFeedbackMessage(body.message);
+  const lang = typeof body.lang === 'string' ? body.lang.slice(0, 8) : 'es';
+
+  if (message.length < 5) {
+    res.status(400).json({ ok: false, code: 'TOO_SHORT' });
+    return;
+  }
+
+  const ip = req.ip || 'local';
+  const now = Date.now();
+  const recent = (feedbackBuckets.get(ip) ?? []).filter((ts) => now - ts < FEEDBACK_WINDOW_MS);
+  if (recent.length >= FEEDBACK_MAX_PER_IP) {
+    res.status(429).json({ ok: false, code: 'RATE_LIMIT' });
+    return;
+  }
+
+  const formspreeUrl = process.env.FORMSPREE_ENDPOINT?.trim();
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const resendTo = process.env.FEEDBACK_TO_EMAIL?.trim();
+
+  const subject =
+    type === 'bug'
+      ? '[Identificador de Fallas] Bug reportado'
+      : '[Identificador de Fallas] Nueva sugerencia';
+  const timestamp = new Date(now).toISOString();
+
+  try {
+    if (formspreeUrl) {
+      const resp = await fetch(formspreeUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          _subject: subject,
+          app: 'Identificador de Fallas',
+          tipo: type === 'bug' ? 'Bug' : 'Sugerencia',
+          mensaje: message,
+          idioma: lang,
+          fecha: timestamp,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!resp.ok) {
+        console.error('[feedback formspree error]', resp.status);
+        res.status(502).json({ ok: false, code: 'DELIVERY_ERROR' });
+        return;
+      }
+    } else if (resendKey && resendTo) {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: 'Identificador de Fallas <onboarding@resend.dev>',
+          to: [resendTo],
+          subject,
+          text: `Tipo: ${type === 'bug' ? 'Bug' : 'Sugerencia'}\nIdioma: ${lang}\nFecha: ${timestamp}\n\n${message}`,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!resp.ok) {
+        console.error('[feedback resend error]', resp.status);
+        res.status(502).json({ ok: false, code: 'DELIVERY_ERROR' });
+        return;
+      }
+    } else {
+      console.warn('[feedback] No FORMSPREE_ENDPOINT or RESEND_API_KEY configured');
+      res.status(503).json({ ok: false, code: 'NOT_CONFIGURED' });
+      return;
+    }
+
+    recent.push(now);
+    feedbackBuckets.set(ip, recent);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[feedback error]', err);
+    res.status(502).json({ ok: false, code: 'DELIVERY_ERROR' });
+  }
 });
 
 // --- Live UI Language Translation for Displayed Results ---

@@ -337,23 +337,26 @@ async function callGeminiOnce(
 
 function extractSuggestedGeminiModel(errorMessage: string): string | null {
   const match = errorMessage.match(/models\/(gemini-[a-z0-9.-]+)/i);
-  if (match?.[1] && !/2\.5-flash$/i.test(match[1])) {
+  if (match?.[1] && !/2\.5-flash/i.test(match[1])) {
     return match[1];
   }
   return null;
 }
 
 export async function identifyWithGemini(params: IdentifyParams): Promise<FallaIdentification> {
+  const requestedModel = /2\.5-flash|2\.0-flash/i.test(params.model)
+    ? 'gemini-3.5-flash-lite'
+    : params.model;
   const fallbackChain = Array.from(
     new Set([
-      params.model,
+      requestedModel,
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
       'gemini-3-flash',
-      'gemini-2.5-flash-lite',
     ])
   );
 
+  let lastUserFacingErr: ProviderError | null = null;
   let lastErr: unknown = null;
 
   for (let i = 0; i < fallbackChain.length; i++) {
@@ -424,19 +427,24 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
         err instanceof ProviderError &&
         (err.code === 'RATE_LIMIT' || err.code === 'HIGH_DEMAND')
       ) {
+        lastUserFacingErr = err;
         continue;
       }
       throw err;
     }
   }
 
-  throw lastErr instanceof Error
-    ? lastErr
-    : new ProviderError(
-        localizeProviderError('GEMINI_ERROR', params.language),
-        502,
-        'GEMINI_ERROR'
-      );
+  if (lastUserFacingErr) {
+    throw lastUserFacingErr;
+  }
+  if (lastErr instanceof ProviderError && lastErr.code !== 'MODEL_UNAVAILABLE') {
+    throw lastErr;
+  }
+  throw new ProviderError(
+    localizeProviderError('GEMINI_ERROR', params.language),
+    502,
+    'GEMINI_ERROR'
+  );
 }
 
 const TARGET_LANGUAGE_NAMES: Record<Language, string> = {
@@ -468,7 +476,7 @@ Rules:
 INPUT JSON:
 ${JSON.stringify(params.payload)}`;
 
-  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3-flash', 'gemini-2.5-flash-lite'];
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3-flash'];
   for (const modelName of models) {
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(

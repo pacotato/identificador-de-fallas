@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Settings } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Settings } from 'lucide-react';
 import { Header } from './components/Header';
 import { UploadZone } from './components/UploadZone';
 import { ResultCard } from './components/ResultCard';
 import { HistoryPanel } from './components/HistoryPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { DatabaseDrawer } from './components/DatabaseDrawer';
+import { AboutBadge } from './components/AboutBadge';
 import { EXAMPLE_FALLAS, getExampleResult, type ExampleFalla } from './data/examples';
 import { getTranslations, LANGUAGE_OPTIONS, type Translations } from './i18n';
 import type {
@@ -41,7 +42,10 @@ function resolveLocalizedErrorMessage(err: AppErrorState, t: Translations): stri
   const msg = err.message ?? '';
   if (
     code === 'HIGH_DEMAND' ||
-    /high demand|spikes in demand|overloaded|try again later|temporarily unavailable|503/i.test(msg)
+    code === 'MODEL_UNAVAILABLE' ||
+    /high demand|spikes in demand|overloaded|try again later|temporarily unavailable|no longer available|please update your code|models\/gemini-|interactions api|503/i.test(
+      msg
+    )
   ) {
     return t.errorHighDemand;
   }
@@ -652,6 +656,16 @@ export function App() {
             <div className="notice-body">
               <p>{resolveLocalizedErrorMessage(errorState, t)}</p>
             </div>
+            {image && !isAnalyzing && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void runAnalyze(false, rejectedCandidates)}
+              >
+                <RefreshCw size={14} />
+                {t.retryButton}
+              </button>
+            )}
           </div>
         )}
 
@@ -727,6 +741,8 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+
+      <AboutBadge t={t} language={language} />
     </div>
   );
 }

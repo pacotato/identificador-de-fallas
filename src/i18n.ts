@@ -163,6 +163,18 @@ export interface Translations {
   errorInvalidApiKey: string;
   errorEmptyResponse: string;
   errorMissingApiKey: string;
+  retryButton: string;
+  aboutTrigger: string;
+  aboutCreatedBy: string;
+  aboutDesc: string;
+  feedbackTitle: string;
+  feedbackBug: string;
+  feedbackSuggestion: string;
+  feedbackPlaceholder: string;
+  feedbackSend: string;
+  feedbackSending: string;
+  feedbackSent: string;
+  feedbackError: string;
 }
 
 const ES: Translations = {
@@ -337,6 +349,19 @@ const ES: Translations = {
     'No se pudo obtener un análisis para esta imagen. Prueba de nuevo o con otra foto.',
   errorMissingApiKey:
     'Falta configurar la clave API de Gemini en Ajustes para analizar imágenes.',
+  retryButton: 'Volver a intentarlo',
+  aboutTrigger: 'pacotato · Acerca de',
+  aboutCreatedBy: 'Creado por',
+  aboutDesc:
+    'Identificador gratuito de monumentos de las Fallas de València con Open Data, Wikimedia Commons, búsqueda visual e inteligencia artificial.',
+  feedbackTitle: 'Bugs y sugerencias',
+  feedbackBug: 'Bug',
+  feedbackSuggestion: 'Sugerencia',
+  feedbackPlaceholder: 'Cuéntanos qué mejorarías o si encontraste algún fallo…',
+  feedbackSend: 'Enviar',
+  feedbackSending: 'Enviando…',
+  feedbackSent: '¡Gracias! Mensaje enviado correctamente.',
+  feedbackError: 'No se pudo enviar. Inténtalo de nuevo.',
 };
 
 const VA: Translations = {
@@ -511,6 +536,19 @@ const VA: Translations = {
     'No s’ha pogut obtindre una anàlisi per a esta imatge. Prova de nou o amb una altra foto.',
   errorMissingApiKey:
     'Falta configurar la clau API de Gemini en Ajustos per a analitzar imatges.',
+  retryButton: 'Tornar a intentar-ho',
+  aboutTrigger: 'pacotato · Quant a',
+  aboutCreatedBy: 'Creat per',
+  aboutDesc:
+    'Identificador gratuït de monuments de les Falles de València amb Open Data, Wikimedia Commons, cerca visual i intel·ligència artificial.',
+  feedbackTitle: 'Bugs i suggeriments',
+  feedbackBug: 'Bug',
+  feedbackSuggestion: 'Suggeriment',
+  feedbackPlaceholder: 'Conta’ns què milloraries o si has trobat algun error…',
+  feedbackSend: 'Enviar',
+  feedbackSending: 'Enviant…',
+  feedbackSent: 'Gràcies! Missatge enviat correctament.',
+  feedbackError: 'No s’ha pogut enviar. Torna-ho a intentar.',
 };
 
 const EN: Translations = {
@@ -685,6 +723,19 @@ const EN: Translations = {
     'Could not get an analysis for this image. Please try again or upload another photo.',
   errorMissingApiKey:
     'Please configure a Gemini API key in Settings to analyze photos.',
+  retryButton: 'Try again',
+  aboutTrigger: 'pacotato · About',
+  aboutCreatedBy: 'Created by',
+  aboutDesc:
+    'Free València Fallas monument identifier powered by Open Data, Wikimedia Commons, visual search, and AI.',
+  feedbackTitle: 'Bugs & suggestions',
+  feedbackBug: 'Bug',
+  feedbackSuggestion: 'Suggestion',
+  feedbackPlaceholder: 'Tell us what we could improve or if you found a bug…',
+  feedbackSend: 'Send',
+  feedbackSending: 'Sending…',
+  feedbackSent: 'Thanks! Message sent successfully.',
+  feedbackError: 'Could not send message. Please try again.',
 };
 
 const FR: Translations = {
@@ -859,6 +910,19 @@ const FR: Translations = {
     'Impossible d’obtenir une analyse pour cette image. Réessayez ou importez une autre photo.',
   errorMissingApiKey:
     'Veuillez configurer une clé API Gemini dans Réglages pour analyser les photos.',
+  retryButton: 'Réessayer',
+  aboutTrigger: 'pacotato · À propos',
+  aboutCreatedBy: 'Créé par',
+  aboutDesc:
+    'Identificateur gratuit de monuments des Fallas de València avec Open Data, Wikimedia Commons, recherche visuelle et IA.',
+  feedbackTitle: 'Bugs et suggestions',
+  feedbackBug: 'Bug',
+  feedbackSuggestion: 'Suggestion',
+  feedbackPlaceholder: 'Dites-nous ce que vous amélioreriez ou si vous avez trouvé un bug…',
+  feedbackSend: 'Envoyer',
+  feedbackSending: 'Envoi…',
+  feedbackSent: 'Merci ! Message envoyé avec succès.',
+  feedbackError: 'Impossible d’envoyer. Veuillez réessayer.',
 };
 
 const DE: Translations = {
@@ -1033,6 +1097,19 @@ const DE: Translations = {
     'Für dieses Bild konnte keine Analyse erstellt werden. Bitte versuche es erneut oder wähle ein anderes Foto.',
   errorMissingApiKey:
     'Bitte konfiguriere einen Gemini-API-Schlüssel in den Einstellungen, um Fotos zu analysieren.',
+  retryButton: 'Erneut versuchen',
+  aboutTrigger: 'pacotato · Über',
+  aboutCreatedBy: 'Erstellt von',
+  aboutDesc:
+    'Kostenloser Fallas-Monument-Erkenner für València mit Open Data, Wikimedia Commons, visueller Suche und KI.',
+  feedbackTitle: 'Bugs & Vorschläge',
+  feedbackBug: 'Bug',
+  feedbackSuggestion: 'Vorschlag',
+  feedbackPlaceholder: 'Sag uns, was wir verbessern können oder ob du einen Fehler gefunden hast…',
+  feedbackSend: 'Senden',
+  feedbackSending: 'Wird gesendet…',
+  feedbackSent: 'Danke! Nachricht erfolgreich gesendet.',
+  feedbackError: 'Senden fehlgeschlagen. Bitte versuche es erneut.',
 };
 
 const IT: Translations = {
@@ -1207,6 +1284,19 @@ const IT: Translations = {
     'Impossibile ottenere un’analisi per questa immagine. Riprova o carica un’altra foto.',
   errorMissingApiKey:
     'Configura una chiave API Gemini nelle Impostazioni per analizzare le foto.',
+  retryButton: 'Riprova',
+  aboutTrigger: 'pacotato · Info',
+  aboutCreatedBy: 'Creato da',
+  aboutDesc:
+    'Identificatore gratuito di monumenti delle Fallas di València con Open Data, Wikimedia Commons, ricerca visiva e IA.',
+  feedbackTitle: 'Bug e suggerimenti',
+  feedbackBug: 'Bug',
+  feedbackSuggestion: 'Suggerimento',
+  feedbackPlaceholder: 'Dicci cosa miglioreresti o se hai trovato un problema…',
+  feedbackSend: 'Invia',
+  feedbackSending: 'Invio…',
+  feedbackSent: 'Grazie! Messaggio inviato correttamente.',
+  feedbackError: 'Impossibile inviare. Riprova.',
 };
 
 const TRANSLATIONS_MAP: Record<Language, Translations> = {
