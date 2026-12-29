@@ -1442,30 +1442,58 @@ export function getCommunityStats(): { verifiedCount: number; pendingCount: numb
   return { verifiedCount: v?.c ?? 0, pendingCount: p?.c ?? 0 };
 }
 
-export function listReferenceImages(query: string, limit = 40): ReferenceImageRecord[] {
+export function listReferenceImages(
+  query: string,
+  limit = 40,
+  source?: ReferenceSource
+): ReferenceImageRecord[] {
   const db = getDb();
   const q = query.trim();
+  const hasSource = source === 'wikimedia' || source === 'flickr' || source === 'valencia_boceto';
+
   const rows = (
-    q.length > 0
+    q.length > 0 && hasSource
       ? db
           .prepare(
             `SELECT id, source, title, year, commission, artist, motto, category, section,
                     page_url, thumb_url, lat, lng
              FROM reference_images
-             WHERE title LIKE ? OR commission LIKE ? OR artist LIKE ? OR CAST(year AS TEXT) = ?
+             WHERE source = ? AND (title LIKE ? OR commission LIKE ? OR artist LIKE ? OR CAST(year AS TEXT) = ?)
              ORDER BY year DESC, title ASC
              LIMIT ?`
           )
-          .all(`%${q}%`, `%${q}%`, `%${q}%`, q, limit)
-      : db
-          .prepare(
-            `SELECT id, source, title, year, commission, artist, motto, category, section,
-                    page_url, thumb_url, lat, lng
-             FROM reference_images
-             ORDER BY year DESC, indexed_at DESC
-             LIMIT ?`
-          )
-          .all(limit)
+          .all(source, `%${q}%`, `%${q}%`, `%${q}%`, q, limit)
+      : q.length > 0
+        ? db
+            .prepare(
+              `SELECT id, source, title, year, commission, artist, motto, category, section,
+                      page_url, thumb_url, lat, lng
+               FROM reference_images
+               WHERE title LIKE ? OR commission LIKE ? OR artist LIKE ? OR CAST(year AS TEXT) = ?
+               ORDER BY year DESC, title ASC
+               LIMIT ?`
+            )
+            .all(`%${q}%`, `%${q}%`, `%${q}%`, q, limit)
+        : hasSource
+          ? db
+              .prepare(
+                `SELECT id, source, title, year, commission, artist, motto, category, section,
+                        page_url, thumb_url, lat, lng
+                 FROM reference_images
+                 WHERE source = ?
+                 ORDER BY year DESC, indexed_at DESC
+                 LIMIT ?`
+              )
+              .all(source, limit)
+          : db
+              .prepare(
+                `SELECT id, source, title, year, commission, artist, motto, category, section,
+                        page_url, thumb_url, lat, lng
+                 FROM reference_images
+                 ORDER BY year DESC, indexed_at DESC
+                 LIMIT ?`
+              )
+              .all(limit)
   ) as Array<{
     id: string;
     source: ReferenceSource;

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   History,
-  Settings,
   AlertCircle,
   Database,
   ChevronDown,
@@ -248,7 +247,7 @@ export function Header({
             <span className="btn-label-desktop">{t.database}</span>
           </button>
 
-          {!apiConfigured ? (
+          {!apiConfigured && (
             <button
               type="button"
               className="status-pill missing"
@@ -257,16 +256,6 @@ export function Header({
             >
               <AlertCircle size={14} />
               <span>{t.apiMissing}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="nav-btn icon-only"
-              onClick={onOpenSettings}
-              aria-label={t.settings}
-              title={t.settings}
-            >
-              <Settings size={16} />
             </button>
           )}
         </nav>

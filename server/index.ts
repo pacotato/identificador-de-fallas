@@ -767,7 +767,14 @@ app.get('/api/database/indexing-status', (_req, res) => {
   res.json({ indexing: getIndexingProgress(), stats: getDatabaseStats() });
 });
 
+const IS_PRODUCTION_HOST =
+  process.env.RENDER === 'true' || process.env.NODE_ENV === 'production';
+
 app.post('/api/database/sync', async (_req, res) => {
+  if (IS_PRODUCTION_HOST) {
+    res.status(403).json({ error: 'Operación administrativa no disponible públicamente.' });
+    return;
+  }
   try {
     const [stats] = await Promise.all([
       syncValenciaOpenData(),
@@ -782,6 +789,10 @@ app.post('/api/database/sync', async (_req, res) => {
 });
 
 app.post('/api/database/sync-history', async (_req, res) => {
+  if (IS_PRODUCTION_HOST) {
+    res.status(403).json({ error: 'Operación administrativa no disponible públicamente.' });
+    return;
+  }
   try {
     const result = await syncWikipediaHistoricalCatalog();
     res.json({ ok: true, ...result });
@@ -793,6 +804,10 @@ app.post('/api/database/sync-history', async (_req, res) => {
 });
 
 app.post('/api/database/index-wikimedia', async (req, res) => {
+  if (IS_PRODUCTION_HOST) {
+    res.status(403).json({ error: 'Operación administrativa no disponible públicamente.' });
+    return;
+  }
   try {
     const limit = Number((req.body as { limit?: number } | undefined)?.limit) || 120;
     const result = await indexWikimediaCommonsFallas(limit);
@@ -805,6 +820,10 @@ app.post('/api/database/index-wikimedia', async (req, res) => {
 });
 
 app.post('/api/database/index-flickr', async (req, res) => {
+  if (IS_PRODUCTION_HOST) {
+    res.status(403).json({ error: 'Operación administrativa no disponible públicamente.' });
+    return;
+  }
   try {
     const limit = Number((req.body as { limit?: number } | undefined)?.limit) || 150;
     const result = await indexFlickrFallas(limit);
@@ -817,6 +836,10 @@ app.post('/api/database/index-flickr', async (req, res) => {
 });
 
 app.post('/api/database/index-bocetos', async (req, res) => {
+  if (IS_PRODUCTION_HOST) {
+    res.status(403).json({ error: 'Operación administrativa no disponible públicamente.' });
+    return;
+  }
   try {
     const limit = Number((req.body as { limit?: number } | undefined)?.limit) || 200;
     const result = await indexOfficialValenciaBocetos(limit);
@@ -831,8 +854,13 @@ app.post('/api/database/index-bocetos', async (req, res) => {
 app.get('/api/database/references', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 40));
+  const rawSource = typeof req.query.source === 'string' ? req.query.source : '';
+  const source =
+    rawSource === 'wikimedia' || rawSource === 'flickr' || rawSource === 'valencia_boceto'
+      ? rawSource
+      : undefined;
   res.json({
-    records: listReferenceImages(q, limit),
+    records: listReferenceImages(q, limit, source),
     stats: getDatabaseStats(),
     indexing: getIndexingProgress(),
   });

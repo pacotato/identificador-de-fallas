@@ -1,24 +1,19 @@
 import { useEffect, useState } from 'react';
 import {
   Database,
-  Download,
   ExternalLink,
   History,
   Image as ImageIcon,
   Landmark,
-  Loader2,
-  RefreshCw,
   Search,
-  Trash2,
   X,
 } from 'lucide-react';
 import type {
-  ArchivedFalla,
   DatabaseStats,
   HistoricalFallaRecord,
-  IndexingProgress,
   OfficialFallaRecord,
   ReferenceImageRecord,
+  ReferenceSource,
 } from '../types';
 import type { Translations } from '../i18n';
 
@@ -37,40 +32,41 @@ export function DatabaseDrawer({
   onStatsChange,
   onClose,
 }: DatabaseDrawerProps) {
-  const [tab, setTab] = useState<'catalog' | 'references' | 'archive'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'references'>('catalog');
   const [query, setQuery] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<ReferenceSource | 'all'>('all');
   const [references, setReferences] = useState<ReferenceImageRecord[]>([]);
   const [catalog, setCatalog] = useState<OfficialFallaRecord[]>([]);
   const [historical, setHistorical] = useState<HistoricalFallaRecord[]>([]);
-  const [archive, setArchive] = useState<ArchivedFalla[]>([]);
-  const [indexing, setIndexing] = useState<IndexingProgress | null>(null);
   const [loading, setLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadTabData = async (currentTab = tab, currentQuery = query) => {
+  const loadTabData = async (
+    currentTab = tab,
+    currentQuery = query,
+    currentSource = sourceFilter
+  ) => {
     setLoading(true);
     setError(null);
     try {
+      const sourceParam =
+        currentTab === 'references' && currentSource !== 'all'
+          ? `&source=${encodeURIComponent(currentSource)}`
+          : '';
       const url =
         currentTab === 'references'
-          ? `/api/database/references?q=${encodeURIComponent(currentQuery)}&limit=50`
-          : currentTab === 'catalog'
-            ? `/api/database/catalog?q=${encodeURIComponent(currentQuery)}&limit=40`
-            : '/api/database/archive';
+          ? `/api/database/references?q=${encodeURIComponent(currentQuery)}&limit=50${sourceParam}`
+          : `/api/database/catalog?q=${encodeURIComponent(currentQuery)}&limit=40`;
 
       const res = await fetch(url);
       const data = await res.json();
       if (currentTab === 'references') {
         setReferences(Array.isArray(data.records) ? data.records : []);
-      } else if (currentTab === 'catalog') {
+      } else {
         setCatalog(Array.isArray(data.records) ? data.records : []);
         setHistorical(Array.isArray(data.historical) ? data.historical : []);
-      } else {
-        setArchive(Array.isArray(data.entries) ? data.entries : []);
       }
       if (data.stats) onStatsChange(data.stats);
-      if (data.indexing) setIndexing(data.indexing);
     } catch {
       setError(t.dbLoadError);
     } finally {
@@ -80,98 +76,23 @@ export function DatabaseDrawer({
 
   useEffect(() => {
     if (!open) return;
-    void loadTabData(tab, query);
+    void loadTabData(tab, query, sourceFilter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, tab, query]);
+  }, [open, tab, query, sourceFilter]);
 
-  const handleSyncAll = async () => {
-    setSyncing(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/database/sync', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t.dbLoadError);
-      if (data.stats) onStatsChange(data.stats);
-      await loadTabData(tab, query);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.dbLoadError);
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const handleIndexSource = async (
-    endpoint:
-      | '/api/database/index-wikimedia'
-      | '/api/database/index-flickr'
-      | '/api/database/index-bocetos',
-    limit: number
-  ) => {
-    setError(null);
-    const source = endpoint.includes('wikimedia')
-      ? 'wikimedia'
-      : endpoint.includes('flickr')
-        ? 'flickr'
-        : 'valencia_boceto';
-
-    setIndexing({
-      running: true,
-      source,
-      processed: 0,
-      total: limit,
-      added: 0,
-      lastMessage: t.dbIndexingDefaultMsg,
-    });
-
-    const pollId = window.setInterval(async () => {
-      try {
-        const res = await fetch('/api/database/indexing-status');
-        const data = await res.json();
-        if (data.indexing) setIndexing(data.indexing);
-        if (data.stats) onStatsChange(data.stats);
-      } catch {
-        // ignore transient poll error
-      }
-    }, 1500);
-
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ limit }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t.dbLoadError);
-      if (data.stats) onStatsChange(data.stats);
-      if (data.indexing) setIndexing(data.indexing);
-      await loadTabData('references', query);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.dbLoadError);
-      setIndexing((prev) => (prev ? { ...prev, running: false } : null));
-    } finally {
-      window.clearInterval(pollId);
-    }
-  };
-
-  const handleDeleteArchive = async (id: number) => {
-    try {
-      const res = await fetch(`/api/database/archive/${id}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (res.ok) {
-        setArchive((prev) => prev.filter((item) => item.id !== id));
-        if (data.stats) onStatsChange(data.stats);
-      }
-    } catch {
-      // ignore
-    }
-  };
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
-  const isIndexing = Boolean(indexing?.running);
-  const bocetosDone = Boolean(
-    stats && stats.officialCount > 0 && stats.referenceBocetos >= stats.officialCount
-  );
+  const totalRecords = (stats?.officialCount ?? 0) + (stats?.historicalCount ?? 0);
+  const totalImages = stats?.referenceTotal ?? 0;
 
   return (
     <div className="overlay-backdrop" onClick={onClose} role="dialog" aria-modal="true">
@@ -193,29 +114,16 @@ export function DatabaseDrawer({
 
         <div className="db-stats-strip">
           <div className="db-stat-box">
-            <strong>{(stats?.officialCount ?? 0) + (stats?.historicalCount ?? 0)}</strong>
+            <strong>{totalRecords.toLocaleString()}</strong>
             <span>{t.dbStatRecords}</span>
           </div>
           <div className="db-stat-box">
-            <strong>{stats?.referenceTotal ?? 0}</strong>
+            <strong>{totalImages.toLocaleString()}</strong>
             <span>{t.dbStatImages}</span>
           </div>
-          <div className="db-stat-box">
-            <strong>{stats?.archivedCount ?? 0}</strong>
-            <span>{t.dbTabArchive}</span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={handleSyncAll}
-            disabled={syncing || isIndexing}
-          >
-            <RefreshCw size={13} className={syncing ? 'spin' : ''} />
-            {syncing ? t.dbSyncing : t.dbSyncButton}
-          </button>
         </div>
 
-        <div className="drawer-tabs drawer-tabs-3">
+        <div className="drawer-tabs">
           <button
             type="button"
             className={`drawer-tab ${tab === 'catalog' ? 'active' : ''}`}
@@ -229,13 +137,6 @@ export function DatabaseDrawer({
             onClick={() => setTab('references')}
           >
             {t.dbTabReferences}
-          </button>
-          <button
-            type="button"
-            className={`drawer-tab ${tab === 'archive' ? 'active' : ''}`}
-            onClick={() => setTab('archive')}
-          >
-            {t.dbTabArchive}
           </button>
         </div>
 
@@ -268,11 +169,11 @@ export function DatabaseDrawer({
                       <div className="catalog-group-title">
                         <History size={13} />
                         <span>
-                          {t.dbHistoricalTitle} · {stats?.historicalCount ?? 0}
+                          {t.dbHistoricalTitle} · {(stats?.historicalCount ?? 0).toLocaleString()}
                         </span>
                       </div>
                       <ul className="catalog-list">
-                        {historical.slice(0, 20).map((h) => (
+                        {historical.slice(0, 25).map((h) => (
                           <li key={h.id} className="catalog-item">
                             <div className="catalog-item-top">
                               <strong>{h.commission}</strong>
@@ -297,7 +198,7 @@ export function DatabaseDrawer({
                         <Landmark size={13} />
                         <span>
                           {t.dbOfficialTitle} ({stats?.officialYear ?? '—'}) ·{' '}
-                          {stats?.officialCount ?? 0}
+                          {(stats?.officialCount ?? 0).toLocaleString()}
                         </span>
                       </div>
                       <ul className="catalog-list">
@@ -341,58 +242,49 @@ export function DatabaseDrawer({
               <div className="indexer-actions">
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleIndexSource('/api/database/index-wikimedia', 120)}
-                  disabled={isIndexing}
+                  className={`btn btn-sm ${
+                    sourceFilter === 'all' ? 'btn-primary' : 'btn-secondary'
+                  }`}
+                  onClick={() => setSourceFilter('all')}
                 >
-                  {isIndexing && indexing?.source === 'wikimedia' ? (
-                    <Loader2 size={13} className="spin" />
-                  ) : (
-                    <Download size={13} />
-                  )}
-                  Wikimedia (+120)
+                  {totalImages.toLocaleString()}
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleIndexSource('/api/database/index-flickr', 150)}
-                  disabled={isIndexing}
+                  className={`btn btn-sm ${
+                    sourceFilter === 'wikimedia' ? 'btn-primary' : 'btn-secondary'
+                  }`}
+                  onClick={() =>
+                    setSourceFilter((prev) => (prev === 'wikimedia' ? 'all' : 'wikimedia'))
+                  }
                 >
-                  {isIndexing && indexing?.source === 'flickr' ? (
-                    <Loader2 size={13} className="spin" />
-                  ) : (
-                    <Download size={13} />
-                  )}
-                  Flickr (+150)
+                  Wikimedia ({(stats?.referenceWikimedia ?? 0).toLocaleString()})
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleIndexSource('/api/database/index-bocetos', 200)}
-                  disabled={isIndexing || bocetosDone}
+                  className={`btn btn-sm ${
+                    sourceFilter === 'valencia_boceto' ? 'btn-primary' : 'btn-secondary'
+                  }`}
+                  onClick={() =>
+                    setSourceFilter((prev) =>
+                      prev === 'valencia_boceto' ? 'all' : 'valencia_boceto'
+                    )
+                  }
                 >
-                  {isIndexing && indexing?.source === 'valencia_boceto' ? (
-                    <Loader2 size={13} className="spin" />
-                  ) : (
-                    <Download size={13} />
-                  )}
-                  {bocetosDone
-                    ? `València (${stats?.referenceBocetos}/${stats?.officialCount} ✓)`
-                    : `València (+200)`}
+                  Open Data ({(stats?.referenceBocetos ?? 0).toLocaleString()})
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    sourceFilter === 'flickr' ? 'btn-primary' : 'btn-secondary'
+                  }`}
+                  onClick={() =>
+                    setSourceFilter((prev) => (prev === 'flickr' ? 'all' : 'flickr'))
+                  }
+                >
+                  Flickr ({(stats?.referenceFlickr ?? 0).toLocaleString()})
                 </button>
               </div>
-
-              {indexing?.lastMessage && (
-                <div className="indexing-banner">
-                  {isIndexing && <Loader2 size={13} className="spin" />}
-                  <span>
-                    {indexing.lastMessage}
-                    {isIndexing && indexing.total > 0
-                      ? ` (${indexing.processed}/${indexing.total})`
-                      : ''}
-                  </span>
-                </div>
-              )}
 
               <div className="search-box">
                 <Search size={15} />
@@ -453,49 +345,6 @@ export function DatabaseDrawer({
               )}
             </>
           )}
-
-          {tab === 'archive' &&
-            (loading ? (
-              <p className="muted-center">{t.dbLoading}</p>
-            ) : archive.length === 0 ? (
-              <div className="empty-history">
-                <Database size={24} strokeWidth={1.6} />
-                <p>{t.dbArchiveEmpty}</p>
-              </div>
-            ) : (
-              <ul className="history-list">
-                {archive.map((entry) => (
-                  <li key={entry.id} className="history-item">
-                    <div className="history-item-main static-row">
-                      <img
-                        src={entry.thumbDataUrl}
-                        alt={entry.commission}
-                        className="history-thumb"
-                      />
-                      <div className="history-meta">
-                        <div className="history-top-row">
-                          <span className="history-year">{entry.year ?? '—'}</span>
-                          <span className="mini-tag">{t.categoryNames[entry.category]}</span>
-                        </div>
-                        <strong className="history-commission">{entry.commission}</strong>
-                        <span className="history-artist">
-                          {entry.artist ?? t.unconfirmed}
-                          {entry.motto ? ` · «${entry.motto}»` : ''}
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="history-delete-btn"
-                      onClick={() => handleDeleteArchive(entry.id)}
-                      aria-label={t.deleteLabel}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ))}
         </div>
       </aside>
     </div>
