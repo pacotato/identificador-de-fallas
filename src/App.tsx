@@ -268,7 +268,17 @@ export function App() {
       sourceLabel: candidate.referenceSourceLabel ?? null,
     };
 
-    // Collect related pages from the current result (these are already verified to talk about this falla!)
+    // Start ONLY with already visually-verified photos (never unverified thumbnails!)
+    const preVerifiedPhotos: GalleryPhoto[] = [];
+    const seenPre = new Set<string>();
+    for (const p of [initialPhoto, ...(candidate.verifiedGallery ?? [])]) {
+      if (p.imageUrl && !seenPre.has(p.imageUrl)) {
+        seenPre.add(p.imageUrl);
+        preVerifiedPhotos.push(p);
+      }
+    }
+
+    // Collect related pages from the current result to scrape & visually verify photos from them
     const relatedPages: Array<{
       url: string;
       title?: string | null;
@@ -276,8 +286,6 @@ export function App() {
       source?: string | null;
     }> = [];
     const seenPageUrls = new Set<string>();
-    const initialGallery: GalleryPhoto[] = [initialPhoto];
-    const seenThumbs = new Set<string>([initialPhoto.imageUrl]);
 
     if (result) {
       for (const m of result.lensMatches ?? []) {
@@ -288,16 +296,6 @@ export function App() {
             title: m.title,
             thumbnail: m.thumbnail ?? null,
             source: m.source ?? null,
-          });
-        }
-        if (m.thumbnail && !seenThumbs.has(m.thumbnail) && initialGallery.length < 6) {
-          seenThumbs.add(m.thumbnail);
-          initialGallery.push({
-            imageUrl: m.thumbnail,
-            fullImageUrl: m.thumbnail,
-            pageUrl: m.link,
-            title: m.title,
-            sourceLabel: m.source ?? null,
           });
         }
       }
@@ -315,10 +313,10 @@ export function App() {
       if (!prev) return prev;
       const updated: FallaIdentification = {
         ...prev,
-        year: candidate.year,
+        year: candidate.year ?? prev.year,
         yearRange: candidate.yearRange ?? prev.yearRange,
-        artist: candidate.artist,
-        commission: candidate.commission,
+        artist: candidate.artist ?? prev.artist,
+        commission: candidate.commission ?? prev.commission,
         commissionNumber: candidate.commissionNumber ?? prev.commissionNumber,
         motto: candidate.motto ?? prev.motto,
         category: candidate.category,
@@ -331,7 +329,7 @@ export function App() {
         confidence: 'alta',
         confidenceScore: Math.max(prev.confidenceScore, candidate.visualMatchScore, 90),
         requiresVisualConfirmation: false,
-        confirmedGallery: initialGallery,
+        confirmedGallery: preVerifiedPhotos,
       };
       setHistory((hist) => {
         if (hist.length === 0) return hist;
@@ -342,11 +340,14 @@ export function App() {
       return updated;
     });
 
-    // Fetch full-size photos from the related pages + local SQLite + Wikimedia + Google Images
+    // Fetch & visually filter additional full-size photos of THIS exact falla
     setGalleryLoading(true);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
+    if (activeKeyInBrowser) {
+      headers['X-API-Key'] = activeKeyInBrowser;
+    }
     if (settings.serpApiKey.trim()) {
       headers['X-SerpApi-Key'] = settings.serpApiKey.trim();
     }
@@ -362,6 +363,9 @@ export function App() {
         seedImageUrl: candidate.referenceImageUrl,
         seedPageUrl: candidate.referencePageUrl ?? null,
         seedSourceLabel: candidate.referenceSourceLabel ?? null,
+        userImageBase64: image?.lensBase64 || image?.base64 || null,
+        userMimeType: image?.mimeType || 'image/jpeg',
+        preVerifiedPhotos,
         relatedPages,
       }),
     })
@@ -384,7 +388,7 @@ export function App() {
         });
       })
       .catch(() => {
-        // Keep initial gallery photos on transient error
+        // Keep pre-verified gallery photos on transient error
       })
       .finally(() => {
         setGalleryLoading(false);

@@ -26,12 +26,14 @@ import {
   syncValenciaOpenData,
 } from './db.js';
 import {
+  fetchReferenceImageAsBase64,
   findGalleryPhotosForFalla,
   isSafePublicImageUrl,
   searchFallasWebWithSerpApi,
   searchWithSerpApiLens,
 } from './lens.js';
 import {
+  filterGalleryPhotosVisuallyWithGemini,
   identifyWithGemini,
   isCandidateRejected,
   ProviderError,
@@ -440,7 +442,7 @@ app.get('/api/image-proxy', async (req, res) => {
   }
 });
 
-// Returns a small photo gallery of a confirmed falla (related pages + local SQLite + Wikimedia + Google Images)
+// Returns a visually-verified photo gallery of a confirmed falla (only photos that genuinely match THIS falla!)
 app.post('/api/falla-gallery', async (req, res) => {
   const body = (req.body ?? {}) as {
     commission?: string;
@@ -450,6 +452,15 @@ app.post('/api/falla-gallery', async (req, res) => {
     seedImageUrl?: string | null;
     seedPageUrl?: string | null;
     seedSourceLabel?: string | null;
+    userImageBase64?: string | null;
+    userMimeType?: string | null;
+    preVerifiedPhotos?: Array<{
+      imageUrl: string;
+      fullImageUrl?: string | null;
+      pageUrl?: string | null;
+      title?: string | null;
+      sourceLabel?: string | null;
+    }>;
     relatedPages?: Array<{
       url: string;
       title?: string | null;
@@ -470,6 +481,9 @@ app.post('/api/falla-gallery', async (req, res) => {
         .filter((p) => p && typeof p.url === 'string' && p.url.startsWith('http'))
         .slice(0, 6)
     : [];
+  const preVerifiedPhotos = Array.isArray(body.preVerifiedPhotos)
+    ? body.preVerifiedPhotos.filter((p) => p && typeof p.imageUrl === 'string' && isSafePublicImageUrl(p.imageUrl))
+    : [];
 
   if (!commission && !motto && !body.seedImageUrl && relatedPages.length === 0) {
     res.json({ photos: [] });
@@ -477,9 +491,10 @@ app.post('/api/falla-gallery', async (req, res) => {
   }
 
   const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
+  const geminiApiKey = req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim();
 
   try {
-    const photos = await findGalleryPhotosForFalla({
+    const rawCandidates = await findGalleryPhotosForFalla({
       commission: commission || null,
       year,
       motto: motto || null,
@@ -489,11 +504,51 @@ app.post('/api/falla-gallery', async (req, res) => {
       seedSourceLabel: body.seedSourceLabel ?? null,
       relatedPages,
       serpApiKey,
-      limit: 8,
+      limit: 10,
     });
-    res.json({ photos });
+
+    // Combine pre-verified photos (from visual confirmation) + scraped candidates, deduplicated
+    const combined = [...preVerifiedPhotos];
+    const seen = new Set(combined.map((p) => p.imageUrl));
+    for (const c of rawCandidates) {
+      if (!seen.has(c.imageUrl)) {
+        seen.add(c.imageUrl);
+        combined.push(c);
+      }
+    }
+
+    // Visually filter scraped gallery photos with Gemini Vision so ONLY photos of THIS exact falla appear!
+    if (geminiApiKey && combined.length > 1) {
+      const refBase64 =
+        (typeof body.userImageBase64 === 'string' && body.userImageBase64.length > 100
+          ? body.userImageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+          : null) ??
+        (body.seedImageUrl ? await fetchReferenceImageAsBase64(body.seedImageUrl, 384) : null);
+
+      if (refBase64) {
+        const preApprovedUrls = [
+          ...(body.seedImageUrl ? [body.seedImageUrl] : []),
+          ...preVerifiedPhotos.map((p) => p.imageUrl),
+        ];
+        const filtered = await filterGalleryPhotosVisuallyWithGemini({
+          referenceImageBase64: refBase64,
+          referenceMimeType: body.userMimeType || 'image/jpeg',
+          candidates: combined,
+          preApprovedUrls,
+          commission: commission || null,
+          year,
+          motto: motto || null,
+          apiKey: geminiApiKey,
+          model: process.env.GEMINI_MODEL?.trim() || GEMINI_MODELS[0],
+        });
+        res.json({ photos: filtered.slice(0, 8) });
+        return;
+      }
+    }
+
+    res.json({ photos: combined.slice(0, 8) });
   } catch {
-    res.json({ photos: [] });
+    res.json({ photos: preVerifiedPhotos });
   }
 });
 

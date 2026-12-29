@@ -4,12 +4,18 @@ import {
   parseIdentificationResponse,
   type CatalogKeywordHit,
 } from './prompt.js';
-import { fetchReferenceImageAsBase64, findReferenceImageForFalla } from './lens.js';
+import { crossCheckAllCatalogs } from './db.js';
+import {
+  fetchFullArticleText,
+  fetchReferenceImageAsBase64,
+  findReferenceImageForFalla,
+} from './lens.js';
 import type {
   AnalysisDiagnostics,
   ArchivedFalla,
   ExifHints,
   FallaIdentification,
+  GalleryPhoto,
   GroundingSource,
   Language,
   LensMatch,
@@ -477,9 +483,337 @@ const NO_VISUAL_MATCH_NOTICE: Record<Language, string> = {
   it: 'Le foto trovate nel catalogo e online non corrispondono visivamente al tuo monumento. Aggiungi un indizio (quartiere, anno approssimativo o categoria) per continuare la ricerca.',
 };
 
+function metadataRichness(c: {
+  year?: number | null;
+  artist?: string | null;
+  commission?: string | null;
+  motto?: string | null;
+}): number {
+  let score = 0;
+  if (c.year) score += 3;
+  if (c.artist) score += 3;
+  if (c.commission && !/\s[-|]\s*$/.test(c.commission) && !/\.\.\.$/.test(c.commission)) score += 2;
+  if (c.motto) score += 1;
+  return score;
+}
+
+function lensMatchesPrimaryTopic(lm: LensMatch, result: FallaIdentification): boolean {
+  const hay = normalizeRejectedKey(`${lm.title} ${lm.link} ${lm.pageSnippet ?? ''}`);
+  if (!hay) return false;
+  let hits = 0;
+  if (result.year && hay.includes(String(result.year))) hits += 2;
+  const tokens = [
+    result.commission,
+    result.artist,
+    result.motto,
+    ...(result.searchKeywords ?? []),
+  ]
+    .filter((s): s is string => Boolean(s))
+    .flatMap((s) =>
+      normalizeRejectedKey(s)
+        .split(' ')
+        .filter((w) => w.length >= 4 && !['falla', 'fallas', 'falles', 'valencia', 'plaza', 'placa', 'municipal'].includes(w))
+    );
+  const uniqueTokens = Array.from(new Set(tokens));
+  for (const t of uniqueTokens) {
+    if (hay.includes(t)) hits += 1;
+  }
+  return hits >= 2;
+}
+
+/**
+ * When a visually verified candidate comes from a webpage whose text contains the year, artist,
+ * or commission, reads the full article and uses Gemini (with BOTH photos + page text) to extract
+ * ONLY the exact metadata that matches THIS specific monument (ignoring other fallas on the page).
+ */
+async function enrichCandidateMetadataFromPageWithGemini(params: {
+  candidate: VisualCandidate;
+  userImageBase64: string;
+  userMimeType: string;
+  candidateImageBase64?: string | null;
+  apiKey: string;
+  model: string;
+  language: Language;
+}): Promise<VisualCandidate> {
+  const { candidate } = params;
+  const needsEnrichment =
+    !candidate.year ||
+    !candidate.artist ||
+    !candidate.commission ||
+    /\s[-|]\s*$|\.\.\.$|\|/.test(candidate.commission);
+
+  if (!needsEnrichment || !candidate.referencePageUrl) return candidate;
+
+  const pageText = await fetchFullArticleText(candidate.referencePageUrl);
+  if (!pageText || pageText.length < 40) return candidate;
+
+  const langMap: Record<Language, string> = {
+    es: 'Spanish',
+    va: 'Valencian',
+    en: 'English',
+    fr: 'French',
+    de: 'German',
+    it: 'Italian',
+  };
+
+  const prompt = `You are a documentary specialist in Fallas de València.
+The user uploaded Image 1${params.candidateImageBase64 ? ', which visually matches Image 2' : ''}.
+Below is the text of the webpage where this monument photo appeared (${candidate.referencePageUrl}).
+
+TASK:
+Carefully read the webpage text and extract the EXACT metadata that belongs specifically to the falla monument shown in the photo(s).
+CRITICAL ANTI-MIXUP RULE:
+- Some webpages mention MULTIPLE fallas or multiple years/artists in one article.
+- ONLY extract a year, artist, commission, or motto if the text clearly refers to the SPECIFIC monument depicted in the photo(s). If unsure which entry on the page matches the photo, leave that field null.
+- Write "summary" (2-3 clear sentences) in ${langMap[params.language] ?? 'Spanish'}.
+
+WEBPAGE TEXT:
+${pageText}
+
+Return ONLY valid JSON:
+{
+  "year": 1954,
+  "artist": "Full artist name (and designer if applicable) or null",
+  "commission": "Official fallera commission name or null",
+  "motto": "Motto or null",
+  "category": "grande" | "infantil" | "desconocido",
+  "section": "Section or null",
+  "award": "Award or null",
+  "neighborhood": "Neighborhood or null",
+  "summary": "2-3 clear sentences describing this monument"
+}`;
+
+  try {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      params.model
+    )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+
+    const parts: Array<Record<string, unknown>> = [
+      {
+        inline_data: {
+          mime_type: params.userMimeType,
+          data: params.userImageBase64,
+        },
+      },
+    ];
+    if (params.candidateImageBase64) {
+      parts.push({
+        inline_data: {
+          mime_type: 'image/jpeg',
+          data: params.candidateImageBase64,
+        },
+      });
+    }
+    parts.push({ text: prompt });
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: { responseMimeType: 'application/json' },
+      }),
+      signal: AbortSignal.timeout(16000),
+    });
+    if (!res.ok) return candidate;
+
+    const data = (await res.json()) as GeminiResponse;
+    const raw = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((p) => p.text ?? '')
+      .join('\n')
+      .trim();
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start === -1 || end <= start) return candidate;
+
+    const parsed = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
+    const cleanStr = (v: unknown): string | null => {
+      if (typeof v !== 'string') return null;
+      const t = v.trim();
+      if (!t || /^(null|unknown|desconocido|sin confirmar)$/i.test(t)) return null;
+      return t;
+    };
+    const parsedYear =
+      typeof parsed.year === 'number' && parsed.year >= 1850 && parsed.year <= 2100
+        ? Math.round(parsed.year)
+        : typeof parsed.year === 'string' && /^\d{4}$/.test(parsed.year.trim())
+          ? Number(parsed.year.trim())
+          : null;
+
+    const year = parsedYear ?? candidate.year;
+    const artist = cleanStr(parsed.artist) ?? candidate.artist;
+    const commission = cleanStr(parsed.commission) ?? candidate.commission;
+    const motto = cleanStr(parsed.motto) ?? candidate.motto;
+    const section = cleanStr(parsed.section) ?? candidate.section;
+    const award = cleanStr(parsed.award) ?? candidate.award;
+    const neighborhood = cleanStr(parsed.neighborhood) ?? candidate.neighborhood;
+    const summary = cleanStr(parsed.summary) ?? candidate.summary;
+
+    const enriched: VisualCandidate = {
+      ...candidate,
+      year,
+      artist,
+      commission,
+      motto,
+      section,
+      award,
+      neighborhood,
+      summary,
+      fieldCertainty: {
+        year: year ? 'confirmado' : candidate.fieldCertainty.year,
+        artist: artist ? 'confirmado' : candidate.fieldCertainty.artist,
+        commission: commission ? 'confirmado' : candidate.fieldCertainty.commission,
+      },
+    };
+
+    // Cross-check extracted metadata against local Wikipedia Historical & Open Data València
+    if (enriched.commission && enriched.year) {
+      const check = crossCheckAllCatalogs({
+        commission: enriched.commission,
+        year: enriched.year,
+        artist: enriched.artist,
+        category: enriched.category,
+      });
+      if (check.matchedArtist && !enriched.artist) {
+        enriched.artist = check.matchedArtist;
+        enriched.fieldCertainty.artist = 'confirmado';
+      }
+      if (check.matchedMotto && !enriched.motto) {
+        enriched.motto = check.matchedMotto;
+      }
+    }
+
+    return enriched;
+  } catch {
+    return candidate;
+  }
+}
+
+/**
+ * Batch-filters candidate gallery photos visually using a single multi-image Gemini call:
+ * keeps ONLY photos that genuinely depict the EXACT SAME confirmed falla monument
+ * (rejecting sidebar/related-post thumbnails, different fallas, logos, and unrelated images).
+ */
+export async function filterGalleryPhotosVisuallyWithGemini(params: {
+  referenceImageBase64: string;
+  referenceMimeType?: string;
+  candidates: GalleryPhoto[];
+  preApprovedUrls?: string[];
+  commission?: string | null;
+  year?: number | null;
+  motto?: string | null;
+  apiKey: string;
+  model?: string;
+}): Promise<GalleryPhoto[]> {
+  if (params.candidates.length === 0) return [];
+
+  const preApproved = new Set(params.preApprovedUrls ?? []);
+  const alreadyApproved: GalleryPhoto[] = [];
+  const toCheck: GalleryPhoto[] = [];
+
+  for (const photo of params.candidates) {
+    if (preApproved.has(photo.imageUrl) || (photo.fullImageUrl && preApproved.has(photo.fullImageUrl))) {
+      alreadyApproved.push(photo);
+    } else {
+      toCheck.push(photo);
+    }
+  }
+
+  if (toCheck.length === 0) return alreadyApproved;
+
+  const limitedToCheck = toCheck.slice(0, 8);
+  const downloaded = await Promise.all(
+    limitedToCheck.map(async (photo) => {
+      const b64 = await fetchReferenceImageAsBase64(photo.imageUrl, 320);
+      return { photo, b64 };
+    })
+  );
+
+  const validItems = downloaded.filter(
+    (item): item is { photo: GalleryPhoto; b64: string } => Boolean(item.b64)
+  );
+  if (validItems.length === 0) return alreadyApproved;
+
+  const fallaDesc = [params.commission, params.year, params.motto].filter(Boolean).join(' · ');
+  const prompt = `You are a strict visual photo curator for a Fallas de València gallery.
+Image 0 is the CONFIRMED photograph of the falla monument${fallaDesc ? ` (${fallaDesc})` : ''}.
+Images 1 through ${validItems.length} are candidate photos scraped from webpages or image search.
+
+TASK:
+Return ONLY the indices (1..${validItems.length}) of candidate images that genuinely depict THIS EXACT SAME physical falla monument (same monument from another angle, distance, historical photo, close-up of its main figures, or its official sketch/boceto).
+
+BE VERY STRICT:
+- REJECT any photo of a DIFFERENT falla monument (e.g. from website sidebars, "related posts", or another year).
+- REJECT portraits of people/artists where the falla monument is not visible.
+- REJECT logos, banners, maps, street crowds without the monument, or unrelated graphics.
+- If none of the candidate images match Image 0, return {"matchingIndices":[]}.
+
+Return ONLY valid JSON:
+{"matchingIndices":[1,3]}`;
+
+  const parts: Array<Record<string, unknown>> = [
+    {
+      inline_data: {
+        mime_type: params.referenceMimeType || 'image/jpeg',
+        data: params.referenceImageBase64,
+      },
+    },
+  ];
+  for (const item of validItems) {
+    parts.push({
+      inline_data: {
+        mime_type: 'image/jpeg',
+        data: item.b64,
+      },
+    });
+  }
+  parts.push({ text: prompt });
+
+  const model = params.model || 'gemini-3.5-flash-lite';
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: { responseMimeType: 'application/json' },
+      }),
+      signal: AbortSignal.timeout(16000),
+    });
+    if (!res.ok) {
+      // On transient API error, keep only pre-approved photos rather than polluting with junk
+      return alreadyApproved;
+    }
+    const data = (await res.json()) as GeminiResponse;
+    const raw = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((p) => p.text ?? '')
+      .join('\n')
+      .trim();
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start === -1 || end <= start) return alreadyApproved;
+    const parsed = JSON.parse(raw.slice(start, end + 1)) as { matchingIndices?: unknown };
+    const indices = Array.isArray(parsed.matchingIndices)
+      ? parsed.matchingIndices.filter(
+          (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= validItems.length
+        )
+      : [];
+
+    const visuallyApproved = indices.map((idx) => validItems[idx - 1].photo);
+    return [...alreadyApproved, ...visuallyApproved];
+  } catch {
+    return alreadyApproved;
+  }
+}
+
 /**
  * Fetches real reference photographs for proposed candidate fallas, visually verifies each one
  * side-by-side against the user's photo with Gemini, drops false positives (`different_monument`),
+ * merges/enriches metadata so year/artist/commission are NEVER lost when the webpage has them,
  * and attaches the surviving `visualCandidates` so the UI can ask the user "¿Es esta falla?".
  */
 export async function verifyAndAttachVisualCandidates(params: {
@@ -499,6 +833,7 @@ export async function verifyAndAttachVisualCandidates(params: {
   interface DraftCandidate {
     id: string;
     isPrimary: boolean;
+    belongsToPrimary: boolean;
     year: number | null;
     yearRange?: string | null;
     artist: string | null;
@@ -523,7 +858,9 @@ export async function verifyAndAttachVisualCandidates(params: {
   const pushDraft = (d: DraftCandidate) => {
     if (!d.commission && !d.artist && !d.motto) return;
     if (isCandidateRejected(d, params.rejectedCandidates)) return;
-    const key = `${d.year ?? ''}|${normalizeRejectedKey(d.commission)}|${normalizeRejectedKey(d.motto)}`;
+    const key = d.presetImageUrl
+      ? `img|${d.presetImageUrl}`
+      : `${d.year ?? ''}|${normalizeRejectedKey(d.commission)}|${normalizeRejectedKey(d.motto)}`;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
     drafts.push(d);
@@ -533,6 +870,7 @@ export async function verifyAndAttachVisualCandidates(params: {
   pushDraft({
     id: 'cand-primary',
     isPrimary: true,
+    belongsToPrimary: true,
     year: result.year,
     yearRange: result.yearRange,
     artist: result.artist,
@@ -553,6 +891,7 @@ export async function verifyAndAttachVisualCandidates(params: {
     pushDraft({
       id: `cand-alt-${idx}`,
       isPrimary: false,
+      belongsToPrimary: false,
       year: alt.year,
       artist: alt.artist,
       commission: alt.commission,
@@ -568,41 +907,51 @@ export async function verifyAndAttachVisualCandidates(params: {
     });
   });
 
-  // 3) Top direct visual Google Lens match with a real thumbnail (in case Gemini overlooked it)
-  for (const lm of params.allLensMatches.slice(0, 3)) {
-    if (drafts.length >= 4) break;
+  // 3) Top direct visual Google Lens matches with real thumbnails
+  for (const lm of params.allLensMatches.slice(0, 4)) {
+    if (drafts.length >= 5) break;
     if (!lm.thumbnail) continue;
-    if (isCandidateRejected({ referenceImageUrl: lm.thumbnail, commission: lm.title }, params.rejectedCandidates)) {
+    if (
+      isCandidateRejected(
+        { referenceImageUrl: lm.thumbnail, commission: lm.title },
+        params.rejectedCandidates
+      )
+    ) {
       continue;
     }
-    const yrMatch = lm.title.match(/\b(19\d{2}|20[0-3]\d)\b/);
+    const matchesPrimary = lensMatchesPrimaryTopic(lm, result);
+    const yrMatch = `${lm.title} ${lm.pageSnippet ?? ''}`.match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/);
     pushDraft({
       id: `cand-lens-${drafts.length}`,
       isPrimary: false,
-      year: yrMatch ? Number(yrMatch[1]) : null,
-      artist: null,
-      commission: lm.title.slice(0, 90),
-      motto: null,
+      belongsToPrimary: matchesPrimary,
+      year: matchesPrimary && result.year ? result.year : yrMatch ? Number(yrMatch[1]) : null,
+      yearRange: matchesPrimary ? result.yearRange : null,
+      artist: matchesPrimary ? result.artist : null,
+      commission: matchesPrimary && result.commission ? result.commission : lm.title.slice(0, 90),
+      commissionNumber: matchesPrimary ? result.commissionNumber : null,
+      motto: matchesPrimary ? result.motto : null,
       category: /infantil/i.test(lm.title) ? 'infantil' : result.category,
-      summary: lm.pageSnippet?.slice(0, 260) || lm.title,
+      section: matchesPrimary ? result.section : null,
+      award: matchesPrimary ? result.award : null,
+      neighborhood: matchesPrimary ? result.neighborhood : null,
+      summary: matchesPrimary && result.summary ? result.summary : lm.pageSnippet?.slice(0, 260) || lm.title,
       visualClues: result.visualClues,
-      fieldCertainty: {
-        year: yrMatch ? 'probable' : 'desconocido',
-        artist: 'desconocido',
-        commission: 'probable',
-      },
+      fieldCertainty: matchesPrimary
+        ? result.fieldCertainty
+        : {
+            year: yrMatch ? 'probable' : 'desconocido',
+            artist: 'desconocido',
+            commission: 'probable',
+          },
       presetImageUrl: lm.thumbnail,
       presetPageUrl: lm.link,
       presetSourceLabel: lm.source || 'Google Lens',
     });
   }
 
-  const evaluated: Array<{
-    draft: DraftCandidate;
-    candidate: VisualCandidate | null;
-    explicitlyRejectedByVision: boolean;
-  }> = await Promise.all(
-    drafts.slice(0, 4).map(async (draft) => {
+  const evaluated = await Promise.all(
+    drafts.slice(0, 5).map(async (draft) => {
       const refPhoto = draft.presetImageUrl
         ? {
             imageUrl: draft.presetImageUrl,
@@ -619,7 +968,7 @@ export async function verifyAndAttachVisualCandidates(params: {
           });
 
       if (!refPhoto) {
-        return { draft, candidate: null, explicitlyRejectedByVision: false };
+        return { draft, candidate: null, refBase64: null, explicitlyRejectedByVision: false };
       }
 
       const refBase64 = await fetchReferenceImageAsBase64(refPhoto.imageUrl);
@@ -640,7 +989,7 @@ export async function verifyAndAttachVisualCandidates(params: {
 
         if (cmp) {
           if (cmp.verdict === 'different_monument' || cmp.score < 42) {
-            return { draft, candidate: null, explicitlyRejectedByVision: true };
+            return { draft, candidate: null, refBase64, explicitlyRejectedByVision: true };
           }
           verdict = cmp.verdict;
           score = cmp.score;
@@ -669,43 +1018,127 @@ export async function verifyAndAttachVisualCandidates(params: {
         visualMatchScore: score,
         visualMatchReason: reason,
         fieldCertainty: draft.fieldCertainty,
+        verifiedGallery: [
+          {
+            imageUrl: refPhoto.imageUrl,
+            fullImageUrl: refPhoto.imageUrl,
+            pageUrl: refPhoto.pageUrl,
+            title: [draft.commission, draft.year].filter(Boolean).join(' · ') || null,
+            sourceLabel: refPhoto.sourceLabel,
+          },
+        ],
       };
-      return { draft, candidate: vc, explicitlyRejectedByVision: false };
+      return { draft, candidate: vc, refBase64, explicitlyRejectedByVision: false };
     })
   );
 
-  const surviving = evaluated
-    .map((e) => e.candidate)
-    .filter((c): c is VisualCandidate => c !== null)
+  // Deduplicate & merge multiple verified photos of the EXACT SAME falla into ONE rich candidate
+  // (preferring complete metadata over raw Lens titles, and keeping all verified photos in verifiedGallery!)
+  const survivingRaw = evaluated
+    .filter((e): e is { draft: DraftCandidate; candidate: VisualCandidate; refBase64: string | null; explicitlyRejectedByVision: false } =>
+      e.candidate !== null
+    )
     .sort((a, b) => {
       const rank = (v: VisualMatchVerdict) =>
         v === 'same_monument' ? 2 : v === 'possible_match' ? 1 : 0;
-      const rDiff = rank(b.visualMatchVerdict) - rank(a.visualMatchVerdict);
+      const rDiff = rank(b.candidate.visualMatchVerdict) - rank(a.candidate.visualMatchVerdict);
       if (rDiff !== 0) return rDiff;
-      return b.visualMatchScore - a.visualMatchScore;
+      // Among equally verified matches, prefer richer metadata (year + artist + commission)
+      const richDiff = metadataRichness(b.candidate) - metadataRichness(a.candidate);
+      if (richDiff !== 0 && Math.abs(b.candidate.visualMatchScore - a.candidate.visualMatchScore) <= 12) {
+        return richDiff;
+      }
+      return b.candidate.visualMatchScore - a.candidate.visualMatchScore;
     });
+
+  const mergedGroups: Array<{ candidate: VisualCandidate; refBase64: string | null }> = [];
+  for (const item of survivingRaw) {
+    const existing = mergedGroups.find((g) => {
+      const a = g.candidate;
+      const b = item.candidate;
+      if (item.draft.belongsToPrimary && (a.id === 'cand-primary' || (a.year && a.year === result.year && a.commission === result.commission))) {
+        return true;
+      }
+      const sameComm =
+        normalizeRejectedKey(a.commission) !== '' &&
+        normalizeRejectedKey(a.commission) === normalizeRejectedKey(b.commission);
+      const sameYear = a.year !== null && b.year !== null && a.year === b.year;
+      return sameComm && (sameYear || a.year === null || b.year === null);
+    });
+
+    if (existing) {
+      // Merge verified photo into existing group's verifiedGallery & fill any missing metadata!
+      const gal = existing.candidate.verifiedGallery ?? [];
+      if (!gal.some((p) => p.imageUrl === item.candidate.referenceImageUrl)) {
+        gal.push({
+          imageUrl: item.candidate.referenceImageUrl,
+          fullImageUrl: item.candidate.referenceImageUrl,
+          pageUrl: item.candidate.referencePageUrl ?? null,
+          title: [existing.candidate.commission, existing.candidate.year].filter(Boolean).join(' · ') || null,
+          sourceLabel: item.candidate.referenceSourceLabel ?? null,
+        });
+      }
+      existing.candidate.verifiedGallery = gal;
+      existing.candidate.visualMatchScore = Math.max(
+        existing.candidate.visualMatchScore,
+        item.candidate.visualMatchScore
+      );
+      if (!existing.candidate.year && item.candidate.year) {
+        existing.candidate.year = item.candidate.year;
+        existing.candidate.fieldCertainty.year = item.candidate.fieldCertainty.year;
+      }
+      if (!existing.candidate.artist && item.candidate.artist) {
+        existing.candidate.artist = item.candidate.artist;
+        existing.candidate.fieldCertainty.artist = item.candidate.fieldCertainty.artist;
+      }
+      if (!existing.candidate.motto && item.candidate.motto) {
+        existing.candidate.motto = item.candidate.motto;
+      }
+    } else {
+      mergedGroups.push({ candidate: item.candidate, refBase64: item.refBase64 });
+    }
+  }
+
+  // Enrich the top candidate(s) from their source webpage if year, artist, or commission is still missing!
+  const enrichedCandidates = await Promise.all(
+    mergedGroups.slice(0, 3).map(async (g) =>
+      enrichCandidateMetadataFromPageWithGemini({
+        candidate: g.candidate,
+        userImageBase64: params.userImageBase64,
+        userMimeType: params.userMimeType,
+        candidateImageBase64: g.refBase64,
+        apiKey: params.apiKey,
+        model: params.model,
+        language: params.language,
+      })
+    )
+  );
 
   const primaryRejectedByVision = evaluated.some(
     (e) => e.draft.isPrimary && e.explicitlyRejectedByVision
   );
 
-  if (surviving.length > 0) {
-    const best = surviving[0];
-    result.visualCandidates = surviving;
+  if (enrichedCandidates.length > 0) {
+    const best = enrichedCandidates[0];
+    result.visualCandidates = enrichedCandidates;
     result.requiresVisualConfirmation = true;
 
-    // Sync top-level fields with the best visually-verified candidate
-    result.year = best.year;
+    // Sync top-level fields with the best visually-verified & enriched candidate (never erasing valid fields with null!)
+    result.year = best.year ?? result.year;
     result.yearRange = best.yearRange ?? result.yearRange;
-    result.artist = best.artist;
-    result.commission = best.commission;
+    result.artist = best.artist ?? result.artist;
+    result.commission = best.commission ?? result.commission;
     result.commissionNumber = best.commissionNumber ?? result.commissionNumber;
     result.motto = best.motto ?? result.motto;
     result.section = best.section ?? result.section;
     result.award = best.award ?? result.award;
     result.neighborhood = best.neighborhood ?? result.neighborhood;
-    result.summary = best.summary;
-    result.fieldCertainty = best.fieldCertainty;
+    result.summary = best.summary || result.summary;
+    result.fieldCertainty = {
+      year: result.year ? best.fieldCertainty.year : 'desconocido',
+      artist: result.artist ? best.fieldCertainty.artist : 'desconocido',
+      commission: result.commission ? best.fieldCertainty.commission : 'desconocido',
+    };
 
     if (best.visualMatchVerdict === 'same_monument') {
       result.confidence = best.visualMatchScore >= 80 ? 'alta' : 'media';
@@ -718,8 +1151,6 @@ export async function verifyAndAttachVisualCandidates(params: {
   }
 
   // Zero candidates survived visual verification!
-  // If the primary guess was explicitly rejected by 2-image comparison (or had no visual confirmation at all
-  // and no readable sign/plaque in the photo), refuse to emit a false positive!
   const hasReadablePlaque = result.visualClues.some((c) =>
     /cartel|placa|r[óo]tulo|inscripci[óo]n|llegible|legible|sign|plaque|inscription|schild|panneau|targa/i.test(c)
   );

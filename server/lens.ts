@@ -1067,10 +1067,53 @@ export async function findGalleryPhotosForFalla(params: {
   return photos;
 }
 
+export async function fetchFullArticleText(pageUrl: string): Promise<string | null> {
+  if (!isSafePublicImageUrl(pageUrl)) return null;
+  if (/\.(jpe?g|png|webp|pdf|zip|mp4)(\?|$)/i.test(pageUrl)) return null;
+  try {
+    const res = await fetch(pageUrl, {
+      headers: {
+        'User-Agent': PAGE_FETCH_UA,
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') ?? '';
+    if (!ct.includes('text/html') && !ct.includes('xhtml')) return null;
+
+    const html = (await res.text()).slice(0, 220_000);
+    const cleaned = html
+      .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<!--[\s\S]*?-->/g, ' ');
+
+    const blocks: string[] = [];
+    const titleM = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    if (titleM?.[1]) {
+      const t = decodeHtmlEntities(titleM[1].replace(/<[^>]+>/g, ' '));
+      if (t.length > 3) blocks.push(`TITLE: ${t}`);
+    }
+
+    const articleMatch = cleaned.match(/<(?:article|main)[^>]*>([\s\S]*?)<\/(?:article|main)>/i);
+    const scope = articleMatch?.[1] ?? cleaned;
+    const plain = decodeHtmlEntities(scope.replace(/<[^>]+>/g, ' '));
+    if (plain.length > 20) blocks.push(plain);
+
+    const combined = blocks.join('\n').trim();
+    return combined ? combined.slice(0, 5500) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Downloads and resizes an external reference image to a lightweight JPEG base64 for 2-image Gemini verification.
+ * Downloads and resizes an external reference image to a lightweight JPEG base64 for Gemini vision.
  */
-export async function fetchReferenceImageAsBase64(imageUrl: string): Promise<string | null> {
+export async function fetchReferenceImageAsBase64(
+  imageUrl: string,
+  maxDim = 512
+): Promise<string | null> {
   if (!isSafePublicImageUrl(imageUrl)) return null;
   try {
     const res = await fetch(imageUrl, {
@@ -1086,8 +1129,8 @@ export async function fetchReferenceImageAsBase64(imageUrl: string): Promise<str
 
     const resized = await sharp(Buffer.from(arr))
       .rotate()
-      .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: 78 })
+      .resize(maxDim, maxDim, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 76 })
       .toBuffer();
 
     return resized.toString('base64');

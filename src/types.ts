@@ -59,6 +59,7 @@ export interface VisualCandidate {
   visualMatchScore: number;
   visualMatchReason?: string | null;
   fieldCertainty: FieldCertaintyMap;
+  verifiedGallery?: GalleryPhoto[];
 }
 
 export interface GalleryPhoto {
