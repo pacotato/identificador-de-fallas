@@ -340,6 +340,21 @@ async function fetchWikimediaCategoryQueue(): Promise<CategoryTarget[]> {
     queue.push(...list);
   }
 
+  // Also include Falles de València by district & their commission subcategories!
+  const districtCats = await fetchSubcategories('Category:Falles_de_València_by_district', 40);
+  for (const dc of districtCats) {
+    queue.push({ title: dc, year: null, commissionHint: null });
+    const dSubs = await fetchSubcategories(dc, 60);
+    for (const ds of dSubs) {
+      if (SKIP_SUBCAT_PATTERNS.some((re) => re.test(ds))) continue;
+      queue.push({
+        title: ds,
+        year: extractYearFromText(ds),
+        commissionHint: extractCommissionFromSubcat(ds),
+      });
+    }
+  }
+
   return queue;
 }
 

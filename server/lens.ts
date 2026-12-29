@@ -80,6 +80,18 @@ const EXPLICIT_MONUMENT_SIGNAL_REGEX =
 const PAGE_FETCH_UA =
   'Mozilla/5.0 (compatible; IdentificadorDeFallas/1.0; +https://github.com/pacotato/identificador-de-fallas)';
 
+const SKETCH_SIGNAL_REGEX =
+  /\bboceto|\besb[oòó]s|\bmaqueta|\bprojecte\b|\bdibujo|\bsketch|_(?:bm|bi)\.(?:jpe?g|png|webp)|fallasvalencia\/\d{4}_\d+_/i;
+
+export function isLikelySketchImage(
+  url?: string | null,
+  title?: string | null,
+  sourceLabel?: string | null
+): boolean {
+  const hay = `${url ?? ''} ${title ?? ''} ${sourceLabel ?? ''}`;
+  return SKETCH_SIGNAL_REGEX.test(hay);
+}
+
 /**
  * Validates that a URL is an http(s) public URL (prevents SSRF against localhost/private networks).
  */
@@ -574,7 +586,7 @@ export async function findReferenceImageForFalla(params: {
   lensMatches?: LensMatch[];
   serpApiKey?: string;
 }): Promise<FoundReferencePhoto | null> {
-  // 1) Check already-found Lens/Detective matches that have a thumbnail AND mention this falla
+  // 1) Check already-found Lens/Detective matches — ALWAYS prefer a REAL PHOTO over a sketch/boceto!
   const yearStr = params.year ? String(params.year) : null;
   const commToken = (params.commission ?? '')
     .toLowerCase()
@@ -582,6 +594,8 @@ export async function findReferenceImageForFalla(params: {
     .replace(/[\u0300-\u036f]/g, '')
     .split(/[^a-z0-9]+/)
     .find((w) => w.length >= 4 && !['falla', 'plaza', 'placa', 'calle', 'carrer', 'valencia'].includes(w));
+
+  let fallbackSketchPhoto: FoundReferencePhoto | null = null;
 
   for (const m of params.lensMatches ?? []) {
     if (!m.thumbnail || !isSafePublicImageUrl(m.thumbnail)) continue;
@@ -592,22 +606,29 @@ export async function findReferenceImageForFalla(params: {
     const yearMatch = !yearStr || text.includes(yearStr);
     const commMatch = !commToken || text.includes(commToken);
     if (yearMatch && commMatch) {
-      return {
+      const found: FoundReferencePhoto = {
         imageUrl: m.thumbnail,
         pageUrl: m.link,
         sourceLabel: m.source || 'Google Lens',
       };
+      if (!isLikelySketchImage(m.thumbnail, m.title, m.source)) {
+        return found;
+      }
+      if (!fallbackSketchPhoto) fallbackSketchPhoto = found;
     }
   }
 
-  // 2) Check local SQLite catalog (Wikimedia / Flickr / València Bocetos) — instant & 0 API!
+  // 2) Check local SQLite catalog (Wikimedia / Flickr / València Bocetos) — real photos first!
   const localPhoto = findReferencePhotoByMetadata({
     commission: params.commission,
     year: params.year,
     motto: params.motto,
   });
   if (localPhoto && isSafePublicImageUrl(localPhoto.imageUrl)) {
-    return localPhoto;
+    if (!isLikelySketchImage(localPhoto.imageUrl, null, localPhoto.sourceLabel)) {
+      return localPhoto;
+    }
+    if (!fallbackSketchPhoto) fallbackSketchPhoto = localPhoto;
   }
 
   // 3) Free Wikimedia Commons search API (0 tokens, no API key)
@@ -710,11 +731,15 @@ export async function findReferenceImageForFalla(params: {
           ) {
             continue;
           }
-          return {
+          const found: FoundReferencePhoto = {
             imageUrl: imgUrl,
             pageUrl: item.link?.trim() || null,
             sourceLabel: item.source?.trim() || 'Google Images',
           };
+          if (!isLikelySketchImage(imgUrl, item.title, item.source)) {
+            return found;
+          }
+          if (!fallbackSketchPhoto) fallbackSketchPhoto = found;
         }
       }
     } catch {
@@ -722,7 +747,7 @@ export async function findReferenceImageForFalla(params: {
     }
   }
 
-  return null;
+  return fallbackSketchPhoto;
 }
 
 const JUNK_IMAGE_URL_REGEX =
@@ -799,6 +824,7 @@ export function extractPhotosFromArticleHtml(
         pageUrl: baseUrl,
         title: pageTitle ?? null,
         sourceLabel: sourceLabel ?? null,
+        isSketch: isLikelySketchImage(validFull, pageTitle, sourceLabel),
       });
     } catch {
       // ignore invalid url
@@ -937,6 +963,8 @@ export async function findGalleryPhotosForFalla(params: {
     photos.push({
       ...p,
       fullImageUrl: p.fullImageUrl && isLikelyContentPhotoUrl(p.fullImageUrl) ? p.fullImageUrl : p.imageUrl,
+      isSketch:
+        p.isSketch ?? isLikelySketchImage(p.fullImageUrl || p.imageUrl, p.title, p.sourceLabel),
     });
   };
 
@@ -1048,8 +1076,8 @@ export async function findGalleryPhotosForFalla(params: {
     }
   }
 
-  // 4) SerpApi Google Images fallback (when we still have fewer than 4 photos)
-  if (photos.length < 4 && params.serpApiKey && (cleanCommission || params.motto)) {
+  // 4) SerpApi Google Images fallback — searches both real photos & boceto if needed
+  if (photos.length < 5 && params.serpApiKey && (cleanCommission || params.motto)) {
     const imgQuery = ['falla', cleanCommission, yearStr, params.motto, 'valencia']
       .filter(Boolean)
       .join(' ');
@@ -1073,6 +1101,12 @@ export async function findGalleryPhotosForFalla(params: {
           if (!thumb) continue;
           const hay = `${item.title ?? ''} ${item.link ?? ''}`.toLowerCase();
           if (/logo|escudo|mapa|plano|cartel\s+oficial/i.test(hay)) continue;
+          if (
+            NON_MONUMENT_FALLA_EVENT_REGEX.test(hay) &&
+            !EXPLICIT_MONUMENT_SIGNAL_REGEX.test(hay)
+          ) {
+            continue;
+          }
           if (yearStr && !hay.includes(yearStr) && photos.length >= 2) continue;
           addPhoto({
             imageUrl: thumb,
@@ -1080,6 +1114,7 @@ export async function findGalleryPhotosForFalla(params: {
             pageUrl: item.link?.trim() || null,
             title: item.title?.trim() || null,
             sourceLabel: item.source?.trim() || 'Google Images',
+            isSketch: isLikelySketchImage(full || thumb, item.title, item.source),
           });
         }
       }
@@ -1088,6 +1123,8 @@ export async function findGalleryPhotosForFalla(params: {
     }
   }
 
+  // Always order REAL PHOTOGRAPHS first, and BOCETOS / SKETCHES after!
+  photos.sort((a, b) => Number(Boolean(a.isSketch)) - Number(Boolean(b.isSketch)));
   return photos;
 }
 

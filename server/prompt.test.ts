@@ -15,6 +15,7 @@ import {
 import {
   extractPhotosFromArticleHtml,
   isFallaRelevantMatch,
+  isLikelySketchImage,
   isSafePublicImageUrl,
   isSpecialistFallaUrl,
   rankLensMatches,
@@ -457,5 +458,18 @@ test('isFallaRelevantMatch rejects Falleras Mayores / indumentaria / event portr
       isSpecialistSource: true,
     }),
     true
+  );
+
+  assert.equal(
+    isLikelySketchImage('https://www.distritofallas.com/wp-content/uploads/2021/08/Falla-El-Foc-1954-Dali-esbos.jpg'),
+    true
+  );
+  assert.equal(
+    isLikelySketchImage('https://mapas.valencia.es/WebsMunicipales/layar/img/fallasvalencia/2026_001_bm.jpg'),
+    true
+  );
+  assert.equal(
+    isLikelySketchImage('https://www.cendradigital.com/wp-content/uploads/Falla-1954.jpg'),
+    false
   );
 });

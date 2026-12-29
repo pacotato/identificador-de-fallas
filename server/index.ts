@@ -849,7 +849,8 @@ app.post('/api/identify', async (req, res) => {
         !body.skipLocalMatch &&
         !hasRejections &&
         referenceMatches.length > 0 &&
-        (referenceMatches[0].similarity ?? 0) >= 92 &&
+        referenceMatches[0].source !== 'valencia_boceto' &&
+        (referenceMatches[0].similarity ?? 0) >= 96 &&
         referenceMatches[0].commission &&
         referenceMatches[0].year &&
         referenceMatches[0].artist

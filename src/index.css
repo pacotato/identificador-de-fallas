@@ -1991,6 +1991,19 @@ select {
   display: block;
 }
 
+.gallery-sketch-badge {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(20, 24, 32, 0.78);
+  color: #f9d878;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
 .gallery-zoom-badge {
   position: absolute;
   right: 6px;

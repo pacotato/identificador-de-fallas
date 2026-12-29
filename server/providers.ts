@@ -1,14 +1,16 @@
 import {
   buildSystemPrompt,
   buildUserPrompt,
+  filterLinksForIdentifiedFalla,
   parseIdentificationResponse,
   type CatalogKeywordHit,
 } from './prompt.js';
-import { crossCheckAllCatalogs } from './db.js';
+import { crossCheckAllCatalogs, findReferenceGalleryByMetadata } from './db.js';
 import {
   fetchFullArticleText,
   fetchReferenceImageAsBase64,
   findReferenceImageForFalla,
+  isLikelySketchImage,
 } from './lens.js';
 import type {
   AnalysisDiagnostics,
@@ -329,6 +331,7 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
 
 interface PairCompareResult {
   image2IsMonument: boolean;
+  image2IsSketch: boolean;
   sharedExactFeatures: string[];
   verdict: 'same_monument' | 'possible_match' | 'different_monument';
   score: number;
@@ -403,7 +406,8 @@ Compare Image 1 and Image 2 purely visually (you have NO metadata — trust ONLY
 
 STEP 1 — Check Image 2:
 Does Image 2 actually show a Falla monument sculpture / ninot / falla sketch?
-- If Image 2 shows REAL PEOPLE posing (such as Falleras / Falleras Mayores in traditional dress posing for a portrait, politicians, crowds without a clearly visible monument, logos, posters, or non-monument scenes), set "image2IsMonument": false, "verdict": "different_monument", "score": 0.
+- If Image 2 shows REAL PEOPLE posing (such as Falleras / Falleras Mayores in traditional dress posing for a portrait, politicians, crowds without a clearly visible monument, logos, posters, or non-monument scenes), set "image2IsMonument": false, "image2IsSketch": false, "verdict": "different_monument", "score": 0.
+- Set "image2IsSketch": true ONLY if Image 2 is a drawing, watercolor/digital design sketch (boceto/esbós), or scale model (maqueta) rather than a real outdoor photograph of the built monument.
 
 STEP 2 — Describe BOTH images independently:
 - "image1Summary": What specific sculpted figures, faces, poses, objects, and architectural structure are in Image 1?
@@ -422,6 +426,7 @@ Write "reason" in ${langMap[params.language] ?? 'Spanish'} (1 concise sentence).
 Return ONLY valid JSON:
 {
   "image2IsMonument": true,
+  "image2IsSketch": false,
   "image1Summary": "...",
   "image2Summary": "...",
   "sharedExactFeatures": ["..."],
@@ -488,6 +493,7 @@ Return ONLY valid JSON:
 
       const parsed = JSON.parse(raw.slice(start, end + 1)) as Partial<PairCompareResult>;
       const image2IsMonument = parsed.image2IsMonument === true;
+      const image2IsSketch = parsed.image2IsSketch === true;
       const sharedExactFeatures = Array.isArray(parsed.sharedExactFeatures)
         ? parsed.sharedExactFeatures.filter((s): s is string => typeof s === 'string' && s.trim().length > 3)
         : [];
@@ -500,6 +506,7 @@ Return ONLY valid JSON:
       if (!image2IsMonument || sharedExactFeatures.length === 0) {
         return {
           image2IsMonument,
+          image2IsSketch,
           sharedExactFeatures: [],
           verdict: 'different_monument',
           score: 0,
@@ -519,6 +526,7 @@ Return ONLY valid JSON:
 
       return {
         image2IsMonument,
+        image2IsSketch,
         sharedExactFeatures,
         verdict,
         score: rawScore,
@@ -808,19 +816,20 @@ export async function filterGalleryPhotosVisuallyWithGemini(params: {
   const fallaDesc = [params.commission, params.year, params.motto].filter(Boolean).join(' · ');
   const prompt = `You are a strict visual photo curator for a Fallas de València gallery.
 Image 0 is the CONFIRMED photograph of the falla monument${fallaDesc ? ` (${fallaDesc})` : ''}.
-Images 1 through ${validItems.length} are candidate photos scraped from webpages or image search.
+Images 1 through ${validItems.length} are candidate images scraped from webpages or image search.
 
 TASK:
-Return ONLY the indices (1..${validItems.length}) of candidate images that genuinely depict THIS EXACT SAME physical falla monument (same monument from another angle, distance, historical photo, close-up of its main figures, or its official sketch/boceto).
+Inspect Images 1..${validItems.length} and separate them into:
+- "realPhotoIndices": indices of REAL photographs that genuinely depict THIS EXACT SAME physical falla monument (from any angle, distance, historical film/photo, or close-up of its main sculptures).
+- "sketchIndices": indices of drawings, official sketches (bocetos / esbossos), or scale models (maquetas) of THIS EXACT SAME falla monument.
 
-BE VERY STRICT:
+BE ULTRA STRICT:
 - REJECT any photo of a DIFFERENT falla monument (e.g. from website sidebars, "related posts", or another year).
-- REJECT portraits of people/artists where the falla monument is not visible.
-- REJECT logos, banners, maps, street crowds without the monument, or unrelated graphics.
-- If none of the candidate images match Image 0, return {"matchingIndices":[]}.
+- REJECT any photo of real people/Falleras posing (Falleras Mayores, Corte de Honor, portraits, crowds) without this exact monument.
+- REJECT logos, banners, maps, posters, or unrelated graphics.
 
 Return ONLY valid JSON:
-{"matchingIndices":[1,3]}`;
+{"realPhotoIndices":[1,3],"sketchIndices":[4]}`;
 
   const parts: Array<Record<string, unknown>> = [
     {
@@ -840,45 +849,75 @@ Return ONLY valid JSON:
   }
   parts.push({ text: prompt });
 
-  const model = params.model || 'gemini-3.5-flash-lite';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+  const modelsToTry = Array.from(
+    new Set(['gemini-3.5-flash', 'gemini-3-flash', params.model || 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'])
+  );
 
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-      signal: AbortSignal.timeout(16000),
-    });
-    if (!res.ok) {
-      // On transient API error, keep only pre-approved photos rather than polluting with junk
-      return alreadyApproved;
+  for (const modelName of modelsToTry) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelName
+    )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+        signal: AbortSignal.timeout(16000),
+      });
+      if (res.status === 429 || res.status === 404) {
+        continue;
+      }
+      if (!res.ok) {
+        return alreadyApproved;
+      }
+      const data = (await res.json()) as GeminiResponse;
+      const raw = (data.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text ?? '')
+        .join('\n')
+        .trim();
+      const start = raw.indexOf('{');
+      const end = raw.lastIndexOf('}');
+      if (start === -1 || end <= start) return alreadyApproved;
+      const parsed = JSON.parse(raw.slice(start, end + 1)) as {
+        realPhotoIndices?: unknown;
+        sketchIndices?: unknown;
+        matchingIndices?: unknown;
+      };
+
+      const validIdx = (arr: unknown): number[] =>
+        Array.isArray(arr)
+          ? arr.filter(
+              (n): n is number =>
+                typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= validItems.length
+            )
+          : [];
+
+      const realIdxs = validIdx(parsed.realPhotoIndices ?? parsed.matchingIndices);
+      const sketchIdxs = validIdx(parsed.sketchIndices).filter((n) => !realIdxs.includes(n));
+
+      const approvedReal = realIdxs.map((idx) => ({
+        ...validItems[idx - 1].photo,
+        isSketch: false,
+      }));
+      const approvedSketches = sketchIdxs.map((idx) => ({
+        ...validItems[idx - 1].photo,
+        isSketch: true,
+      }));
+
+      // Order: real pre-approved photos -> new real photos -> pre-approved sketches -> new sketches
+      const preReal = alreadyApproved.filter((p) => !p.isSketch);
+      const preSketches = alreadyApproved.filter((p) => Boolean(p.isSketch));
+      return [...preReal, ...approvedReal, ...preSketches, ...approvedSketches];
+    } catch {
+      continue;
     }
-    const data = (await res.json()) as GeminiResponse;
-    const raw = (data.candidates?.[0]?.content?.parts ?? [])
-      .map((p) => p.text ?? '')
-      .join('\n')
-      .trim();
-    const start = raw.indexOf('{');
-    const end = raw.lastIndexOf('}');
-    if (start === -1 || end <= start) return alreadyApproved;
-    const parsed = JSON.parse(raw.slice(start, end + 1)) as { matchingIndices?: unknown };
-    const indices = Array.isArray(parsed.matchingIndices)
-      ? parsed.matchingIndices.filter(
-          (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= validItems.length
-        )
-      : [];
-
-    const visuallyApproved = indices.map((idx) => validItems[idx - 1].photo);
-    return [...alreadyApproved, ...visuallyApproved];
-  } catch {
-    return alreadyApproved;
   }
+
+  return alreadyApproved;
 }
 
 /**
@@ -1070,6 +1109,9 @@ export async function verifyAndAttachVisualCandidates(params: {
       const verdict: VisualMatchVerdict = cmp.verdict;
       const score = cmp.score;
       const reason: string | null = cmp.reason || null;
+      const isSketch =
+        cmp.image2IsSketch ||
+        isLikelySketchImage(refPhoto.imageUrl, draft.commission, refPhoto.sourceLabel);
 
       const vc: VisualCandidate = {
         id: draft.id,
@@ -1091,6 +1133,7 @@ export async function verifyAndAttachVisualCandidates(params: {
         visualMatchVerdict: verdict,
         visualMatchScore: score,
         visualMatchReason: reason,
+        isSketch,
         fieldCertainty: draft.fieldCertainty,
         verifiedGallery: [
           {
@@ -1099,6 +1142,7 @@ export async function verifyAndAttachVisualCandidates(params: {
             pageUrl: refPhoto.pageUrl,
             title: [draft.commission, draft.year].filter(Boolean).join(' · ') || null,
             sourceLabel: refPhoto.sourceLabel,
+            isSketch,
           },
         ],
       };
@@ -1107,17 +1151,20 @@ export async function verifyAndAttachVisualCandidates(params: {
   );
 
   // Deduplicate & merge multiple verified photos of the EXACT SAME falla into ONE rich candidate
-  // (preferring complete metadata over raw Lens titles, and keeping all verified photos in verifiedGallery!)
+  // Priority: 1) Real photograph BEFORE sketch/boceto! 2) Higher visual verdict 3) Richer metadata
   const survivingRaw = evaluated
     .filter((e): e is { draft: DraftCandidate; candidate: VisualCandidate; refBase64: string; explicitlyRejectedByVision: boolean } =>
       e.candidate !== null
     )
     .sort((a, b) => {
+      // ALWAYS show a REAL PHOTOGRAPH instead of a boceto/sketch when both exist!
+      const sketchDiff = Number(Boolean(a.candidate.isSketch)) - Number(Boolean(b.candidate.isSketch));
+      if (sketchDiff !== 0) return sketchDiff;
+
       const rank = (v: VisualMatchVerdict) =>
         v === 'same_monument' ? 2 : v === 'possible_match' ? 1 : 0;
       const rDiff = rank(b.candidate.visualMatchVerdict) - rank(a.candidate.visualMatchVerdict);
       if (rDiff !== 0) return rDiff;
-      // Among equally verified matches, prefer richer metadata (year + artist + commission)
       const richDiff = metadataRichness(b.candidate) - metadataRichness(a.candidate);
       if (richDiff !== 0 && Math.abs(b.candidate.visualMatchScore - a.candidate.visualMatchScore) <= 12) {
         return richDiff;
@@ -1150,9 +1197,19 @@ export async function verifyAndAttachVisualCandidates(params: {
           pageUrl: item.candidate.referencePageUrl ?? null,
           title: [existing.candidate.commission, existing.candidate.year].filter(Boolean).join(' · ') || null,
           sourceLabel: item.candidate.referenceSourceLabel ?? null,
+          isSketch: item.candidate.isSketch,
         });
       }
+      // Keep real photos before sketches inside verifiedGallery
+      gal.sort((p1, p2) => Number(Boolean(p1.isSketch)) - Number(Boolean(p2.isSketch)));
       existing.candidate.verifiedGallery = gal;
+      // If existing hero was a sketch and incoming verified match is a REAL photo, promote the REAL photo!
+      if (existing.candidate.isSketch && !item.candidate.isSketch) {
+        existing.candidate.referenceImageUrl = item.candidate.referenceImageUrl;
+        existing.candidate.referencePageUrl = item.candidate.referencePageUrl ?? existing.candidate.referencePageUrl;
+        existing.candidate.referenceSourceLabel = item.candidate.referenceSourceLabel ?? existing.candidate.referenceSourceLabel;
+        existing.candidate.isSketch = false;
+      }
       existing.candidate.visualMatchScore = Math.max(
         existing.candidate.visualMatchScore,
         item.candidate.visualMatchScore
@@ -1198,6 +1255,33 @@ export async function verifyAndAttachVisualCandidates(params: {
 
   if (enrichedCandidates.length > 0) {
     const best = enrichedCandidates[0];
+
+    // If our local catalog has an official boceto for this exact year + commission, append it to verifiedGallery!
+    if (best.commission && best.year) {
+      const localItems = findReferenceGalleryByMetadata(
+        { commission: best.commission, year: best.year, motto: best.motto },
+        4
+      );
+      const gal = best.verifiedGallery ?? [];
+      for (const li of localItems) {
+        if (
+          isLikelySketchImage(li.imageUrl, li.title, li.sourceLabel) &&
+          !gal.some((p) => p.imageUrl === li.imageUrl)
+        ) {
+          gal.push({
+            imageUrl: li.imageUrl,
+            fullImageUrl: li.imageUrl,
+            pageUrl: li.pageUrl,
+            title: li.title,
+            sourceLabel: li.sourceLabel,
+            isSketch: true,
+          });
+        }
+      }
+      gal.sort((p1, p2) => Number(Boolean(p1.isSketch)) - Number(Boolean(p2.isSketch)));
+      best.verifiedGallery = gal;
+    }
+
     result.visualCandidates = enrichedCandidates;
     result.requiresVisualConfirmation = true;
 
@@ -1217,6 +1301,12 @@ export async function verifyAndAttachVisualCandidates(params: {
       artist: result.artist ? best.fieldCertainty.artist : 'desconocido',
       commission: result.commission ? best.fieldCertainty.commission : 'desconocido',
     };
+
+    // Re-filter related links against the FINAL enriched metadata so unrelated pages never leak through
+    if (params.allLensMatches.length > 0) {
+      const relevant = filterLinksForIdentifiedFalla(params.allLensMatches, result);
+      result.lensMatches = relevant.length > 0 ? relevant : result.lensMatches;
+    }
 
     if (best.visualMatchVerdict === 'same_monument') {
       result.confidence = best.visualMatchScore >= 80 ? 'alta' : 'media';

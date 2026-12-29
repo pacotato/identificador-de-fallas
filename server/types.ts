@@ -60,6 +60,7 @@ export interface VisualCandidate {
   visualMatchVerdict: VisualMatchVerdict;
   visualMatchScore: number;
   visualMatchReason?: string | null;
+  isSketch?: boolean;
   fieldCertainty: FieldCertaintyMap;
   verifiedGallery?: GalleryPhoto[];
 }
@@ -70,6 +71,7 @@ export interface GalleryPhoto {
   pageUrl?: string | null;
   title?: string | null;
   sourceLabel?: string | null;
+  isSketch?: boolean;
 }
 
 export interface RejectedCandidate {

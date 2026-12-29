@@ -592,6 +592,7 @@ export function ResultCard({
                         }
                       }}
                     />
+                    {photo.isSketch && <span className="gallery-sketch-badge">{t.sketchTag}</span>}
                     <span className="gallery-zoom-badge" aria-hidden="true">
                       <Maximize2 size={12} />
                     </span>
@@ -934,6 +935,9 @@ export function ResultCard({
                     <strong className="lightbox-counter">
                       {lightboxIdx + 1} / {galleryPhotos.length}
                     </strong>
+                  )}
+                  {activePhoto.isSketch && (
+                    <span className="mini-tag accent">{t.sketchTag}</span>
                   )}
                   {activePhoto.title ?? activePhoto.sourceLabel ?? ''}
                 </span>

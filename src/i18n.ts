@@ -157,6 +157,7 @@ export interface Translations {
   verifyNoMatchBody: string;
   galleryTitle: string;
   galleryLoading: string;
+  sketchTag: string;
 }
 
 const ES: Translations = {
@@ -320,6 +321,7 @@ const ES: Translations = {
     'No hay ninguna foto coincidente para confirmar este monumento con seguridad. Prueba añadiendo una pista (barrio, año aproximado o modalidad).',
   galleryTitle: 'Fotos de esta falla',
   galleryLoading: 'Buscando más fotos…',
+  sketchTag: 'Boceto',
 };
 
 const VA: Translations = {
@@ -483,6 +485,7 @@ const VA: Translations = {
     'No hi ha cap foto coincident per a confirmar este monument amb seguretat. Prova afegint una pista (barri, any aproximat o modalitat).',
   galleryTitle: 'Fotos d’esta falla',
   galleryLoading: 'Buscant més fotos…',
+  sketchTag: 'Esbós',
 };
 
 const EN: Translations = {
@@ -646,6 +649,7 @@ const EN: Translations = {
     'We couldn’t find a matching photo to confirm this monument reliably. Try adding a hint (district, approximate year, or category).',
   galleryTitle: 'Photos of this falla',
   galleryLoading: 'Loading more photos…',
+  sketchTag: 'Sketch',
 };
 
 const FR: Translations = {
@@ -809,6 +813,7 @@ const FR: Translations = {
     'Aucune photo correspondante n’a permis de confirmer ce monument avec fiabilité. Essayez en ajoutant un indice (quartier, année ou catégorie).',
   galleryTitle: 'Photos de cette falla',
   galleryLoading: 'Recherche d’autres photos…',
+  sketchTag: 'Esquisse',
 };
 
 const DE: Translations = {
@@ -972,6 +977,7 @@ const DE: Translations = {
     'Wir konnten kein passendes Vergleichsfoto finden, um diese Falla sicher zu bestätigen. Versuche es mit einem Hinweis (Viertel, Jahr oder Kategorie).',
   galleryTitle: 'Fotos dieser Falla',
   galleryLoading: 'Weitere Fotos werden geladen…',
+  sketchTag: 'Entwurf',
 };
 
 const IT: Translations = {
@@ -1135,6 +1141,7 @@ const IT: Translations = {
     'Non abbiamo trovato alcuna foto corrispondente per confermare questo monumento con sicurezza. Prova ad aggiungere un indizio.',
   galleryTitle: 'Foto di questa falla',
   galleryLoading: 'Caricamento altre foto…',
+  sketchTag: 'Bozzetto',
 };
 
 const TRANSLATIONS_MAP: Record<Language, Translations> = {
