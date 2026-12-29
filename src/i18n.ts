@@ -145,8 +145,8 @@ export interface Translations {
 }
 
 const ES: Translations = {
-  appName: 'Reconocedor de Fallas',
-  pageTitle: 'Reconocedor de Fallas · València',
+  appName: 'Identificador de Fallas',
+  pageTitle: 'Identificador de Fallas · València',
   languageLabel: 'Idioma',
   heroTitle: 'Descubre qué falla es',
   heroDescription: 'Sube una foto y obtén el año, el artista fallero y la comisión.',
@@ -291,8 +291,8 @@ const ES: Translations = {
 };
 
 const VA: Translations = {
-  appName: 'Reconocedor de Fallas',
-  pageTitle: 'Reconocedor de Fallas · València',
+  appName: 'Identificador de Fallas',
+  pageTitle: 'Identificador de Fallas · València',
   languageLabel: 'Idioma',
   heroTitle: 'Descobrix quina falla és',
   heroDescription: 'Puja una foto i obtín l’any, l’artista faller i la comissió.',
@@ -437,8 +437,8 @@ const VA: Translations = {
 };
 
 const EN: Translations = {
-  appName: 'Reconocedor de Fallas',
-  pageTitle: 'Reconocedor de Fallas · València',
+  appName: 'Identificador de Fallas',
+  pageTitle: 'Identificador de Fallas · València',
   languageLabel: 'Language',
   heroTitle: 'Identify any València Falla',
   heroDescription: 'Upload a photo to discover the year, artist, and fallera commission.',
@@ -583,8 +583,8 @@ const EN: Translations = {
 };
 
 const FR: Translations = {
-  appName: 'Reconocedor de Fallas',
-  pageTitle: 'Reconocedor de Fallas · València',
+  appName: 'Identificador de Fallas',
+  pageTitle: 'Identificador de Fallas · València',
   languageLabel: 'Langue',
   heroTitle: 'Identifiez n’importe quelle falla',
   heroDescription: 'Importez une photo pour connaître l’année, l’artiste et la commission.',
@@ -729,8 +729,8 @@ const FR: Translations = {
 };
 
 const DE: Translations = {
-  appName: 'Reconocedor de Fallas',
-  pageTitle: 'Reconocedor de Fallas · València',
+  appName: 'Identificador de Fallas',
+  pageTitle: 'Identificador de Fallas · València',
   languageLabel: 'Sprache',
   heroTitle: 'Erkenne jede Falla aus València',
   heroDescription: 'Lade ein Foto hoch und erfahre Jahr, Künstler und Kommission.',
@@ -875,8 +875,8 @@ const DE: Translations = {
 };
 
 const IT: Translations = {
-  appName: 'Reconocedor de Fallas',
-  pageTitle: 'Reconocedor de Fallas · València',
+  appName: 'Identificador de Fallas',
+  pageTitle: 'Identificador de Fallas · València',
   languageLabel: 'Lingua',
   heroTitle: 'Scopri che falla è',
   heroDescription: 'Carica una foto per scoprire anno, artista fallero e commissione.',

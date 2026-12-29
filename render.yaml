@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: reconocedor-de-fallas
+    name: identificador-de-fallas
     runtime: node
     region: frankfurt
     plan: free

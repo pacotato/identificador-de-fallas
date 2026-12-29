@@ -358,7 +358,7 @@ function buildLocalGpsFallbackIdentification(
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'reconocedor-de-fallas' });
+  res.json({ ok: true, service: 'identificador-de-fallas' });
 });
 
 app.get('/api/config', (_req, res) => {
@@ -824,7 +824,7 @@ if (fs.existsSync(distDir)) {
 if (loadSeedSnapshotIfEmpty()) {
   const seeded = getDatabaseStats();
   console.log(
-    `[Reconocedor de Fallas Seed] Base pre-indexada cargada: ${seeded.referenceTotal} imágenes, ${seeded.officialCount} Open Data, ${seeded.historicalCount} históricas.`
+    `[Identificador de Fallas Seed] Base pre-indexada cargada: ${seeded.referenceTotal} imágenes, ${seeded.officialCount} Open Data, ${seeded.historicalCount} históricas.`
   );
 }
 
@@ -834,12 +834,12 @@ if (initialStats.officialCount === 0) {
   syncValenciaOpenData()
     .then((stats) => {
       console.log(
-        `[Reconocedor de Fallas OpenData] Catálogo oficial sincronizado: ${stats.officialCount} fallas.`
+        `[Identificador de Fallas OpenData] Catálogo oficial sincronizado: ${stats.officialCount} fallas.`
       );
     })
     .catch((err) => {
       console.warn(
-        `[Reconocedor de Fallas OpenData] Aviso: ${err instanceof Error ? err.message : String(err)}`
+        `[Identificador de Fallas OpenData] Aviso: ${err instanceof Error ? err.message : String(err)}`
       );
     });
 }
@@ -847,16 +847,16 @@ if (initialStats.historicalCount === 0) {
   syncWikipediaHistoricalCatalog()
     .then((res) => {
       console.log(
-        `[Reconocedor de Fallas Histórico] Catálogo histórico Wikipedia sincronizado: ${res.imported} fallas (1887–2026).`
+        `[Identificador de Fallas Histórico] Catálogo histórico Wikipedia sincronizado: ${res.imported} fallas (1887–2026).`
       );
     })
     .catch((err) => {
       console.warn(
-        `[Reconocedor de Fallas Histórico] Aviso: ${err instanceof Error ? err.message : String(err)}`
+        `[Identificador de Fallas Histórico] Aviso: ${err instanceof Error ? err.message : String(err)}`
       );
     });
 }
 
 app.listen(PORT, () => {
-  console.log(`[Reconocedor de Fallas API] Servidor escuchando en http://localhost:${PORT}`);
+  console.log(`[Identificador de Fallas API] Servidor escuchando en http://localhost:${PORT}`);
 });

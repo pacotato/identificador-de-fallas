@@ -1,8 +1,8 @@
 import type { ClientSettings, HistoryEntry, Language } from '../types';
 
-const SETTINGS_KEY = 'reconocedor_fallas_settings_v1';
-const HISTORY_KEY = 'reconocedor_fallas_history_v1';
-const LANG_KEY = 'reconocedor_fallas_lang_v1';
+const SETTINGS_KEY = 'identificador_fallas_settings_v1';
+const HISTORY_KEY = 'identificador_fallas_history_v1';
+const LANG_KEY = 'identificador_fallas_lang_v1';
 const MAX_HISTORY_ITEMS = 20;
 
 const SUPPORTED_LANGUAGES: readonly Language[] = ['es', 'va', 'en', 'fr', 'de', 'it'];
@@ -32,7 +32,10 @@ function detectBrowserLanguage(): Language {
 
 export function loadLanguage(): Language {
   try {
-    const raw = localStorage.getItem(LANG_KEY) ?? localStorage.getItem('fallaid_lang_v1');
+    const raw =
+      localStorage.getItem(LANG_KEY) ??
+      localStorage.getItem('reconocedor_fallas_lang_v1') ??
+      localStorage.getItem('fallaid_lang_v1');
     if (raw && SUPPORTED_LANGUAGES.includes(raw as Language)) {
       return raw as Language;
     }
@@ -54,6 +57,7 @@ export function loadSettings(): ClientSettings {
   try {
     const raw =
       localStorage.getItem(SETTINGS_KEY) ??
+      localStorage.getItem('reconocedor_fallas_settings_v1') ??
       localStorage.getItem('fallaid_settings_v3') ??
       localStorage.getItem('fallaid_settings_v2') ??
       localStorage.getItem('fallaid_settings_v1');
@@ -86,7 +90,10 @@ export function saveSettings(settings: ClientSettings): void {
 
 export function loadHistory(): HistoryEntry[] {
   try {
-    const raw = localStorage.getItem(HISTORY_KEY) ?? localStorage.getItem('fallaid_history_v1');
+    const raw =
+      localStorage.getItem(HISTORY_KEY) ??
+      localStorage.getItem('reconocedor_fallas_history_v1') ??
+      localStorage.getItem('fallaid_history_v1');
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as HistoryEntry[]) : [];

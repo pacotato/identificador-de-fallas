@@ -1,12 +1,12 @@
-# Reconocedor de Fallas · València
+# Identificador de Fallas · València
 
 Aplicación web full-stack (React + Vite + Express + TypeScript + SQLite nativo) que identifica el **año de plantà**, el **artista fallero** y la **comisión fallera** a partir de la fotografía de una falla de València, utilizando **solo fuentes y motores 100% gratuitos** y con soporte multilingüe (**Español, Valencià, English, Français, Deutsch, Italiano**).
 
-- **Web en producción:** https://reconocedor-de-fallas.onrender.com
+- **Web en producción:** https://identificador-de-fallas.onrender.com
 
 ## Arquitectura de reconocimiento gratuito
 
-1. **Banco visual y catálogos pre-indexados en SQLite (`seed/reconocedor-de-fallas-seed.json.gz`) — 0 tokens**
+1. **Banco visual y catálogos pre-indexados en SQLite (`seed/identificador-de-fallas-seed.json.gz`) — 0 tokens**
    - **690 fichas y bocetos oficiales** del Geoportal Open Data del Ayuntamiento de València (Grandes e Infantiles con coordenadas GPS).
    - **307 registros históricos** de Wikipedia (1887–2026: Falla del Ayuntamiento y Sección Especial).
    - **Fotos reales** de **Wikimedia Commons** (años y subcategorías por comisión) y **Flickr** indexadas con firmas visuales (`dHash` + descriptor espacial RGB).
@@ -30,4 +30,4 @@ npm.cmd run dev
 
 ## Despliegue gratuito en Render (`onrender.com`)
 
-Configurado con `render.yaml` para desplegar automáticamente en **https://reconocedor-de-fallas.onrender.com** con Node 24 y variables de entorno `GEMINI_API_KEY` y `SERPAPI_API_KEY`. Al arrancar, restaura automáticamente `seed/reconocedor-de-fallas-seed.json.gz` en menos de 1 segundo.
+Configurado con `render.yaml` para desplegar automáticamente en **https://identificador-de-fallas.onrender.com** con Node 24 y variables de entorno `GEMINI_API_KEY` y `SERPAPI_API_KEY`. Al arrancar, restaura automáticamente `seed/identificador-de-fallas-seed.json.gz` en menos de 1 segundo.

@@ -16,7 +16,7 @@ import type {
 } from './types.js';
 
 const USER_AGENT =
-  'ReconocedorDeFallas/1.0 (https://github.com/pacotato/reconocedor-de-fallas; Educational Fallas Archive)';
+  'IdentificadorDeFallas/1.0 (https://github.com/pacotato/identificador-de-fallas; Educational Fallas Archive)';
 
 const SKIP_TITLE_PATTERNS = [
   /\bofrena\b/i,
