@@ -99,6 +99,7 @@ export interface Translations {
   galleryTitle: string;
   galleryLoading: string;
   rejectGalleryPhoto: string;
+  rejectGalleryPhotoTooltip: string;
   galleryPhotoRemovedToast: string;
   sketchTag: string;
   errorHighDemand: string;
@@ -220,7 +221,8 @@ const ES: Translations = {
     'No hay ninguna foto coincidente para confirmar este monumento con seguridad. Prueba añadiendo una pista (barrio, año aproximado o modalidad).',
   galleryTitle: 'Fotos de esta falla',
   galleryLoading: 'Buscando más fotos…',
-  rejectGalleryPhoto: 'No es esta falla',
+  rejectGalleryPhoto: '¿Esta foto no es de esta falla?',
+  rejectGalleryPhotoTooltip: 'Quitar esta foto de la galería y avisar de que no corresponde a esta falla',
   galleryPhotoRemovedToast: 'Foto descartada · ¡Gracias por avisar!',
   sketchTag: 'Boceto',
   errorHighDemand:
@@ -346,7 +348,8 @@ const VA: Translations = {
     'No hi ha cap foto coincident per a confirmar este monument amb seguretat. Prova afegint una pista (barri, any aproximat o modalitat).',
   galleryTitle: 'Fotos d’esta falla',
   galleryLoading: 'Buscant més fotos…',
-  rejectGalleryPhoto: 'No és esta falla',
+  rejectGalleryPhoto: 'Esta foto no és d’esta falla?',
+  rejectGalleryPhotoTooltip: 'Llevar esta foto de la galeria i avisar que no correspon a esta falla',
   galleryPhotoRemovedToast: 'Foto descartada · Gràcies per avisar!',
   sketchTag: 'Esbós',
   errorHighDemand:
@@ -472,7 +475,8 @@ const EN: Translations = {
     'We couldn’t find a matching photo to confirm this monument reliably. Try adding a hint (district, approximate year, or category).',
   galleryTitle: 'Photos of this falla',
   galleryLoading: 'Loading more photos…',
-  rejectGalleryPhoto: 'Not this falla',
+  rejectGalleryPhoto: 'Wrong photo for this falla?',
+  rejectGalleryPhotoTooltip: 'Remove this photo from the gallery and report that it belongs to another falla',
   galleryPhotoRemovedToast: 'Photo removed · Thanks for letting us know!',
   sketchTag: 'Sketch',
   errorHighDemand:
@@ -598,7 +602,8 @@ const FR: Translations = {
     'Aucune photo correspondante n’a permis de confirmer ce monument avec fiabilité. Essayez en ajoutant un indice (quartier, année ou catégorie).',
   galleryTitle: 'Photos de cette falla',
   galleryLoading: 'Recherche d’autres photos…',
-  rejectGalleryPhoto: 'Pas cette falla',
+  rejectGalleryPhoto: 'Cette photo ne correspond pas ?',
+  rejectGalleryPhotoTooltip: 'Retirer cette photo de la galerie et signaler qu’elle ne correspond pas à cette falla',
   galleryPhotoRemovedToast: 'Photo retirée · Merci pour votre signalement !',
   sketchTag: 'Esquisse',
   errorHighDemand:
@@ -724,7 +729,8 @@ const DE: Translations = {
     'Wir konnten kein passendes Vergleichsfoto finden, um diese Falla sicher zu bestätigen. Versuche es mit einem Hinweis (Viertel, Jahr oder Kategorie).',
   galleryTitle: 'Fotos dieser Falla',
   galleryLoading: 'Weitere Fotos werden geladen…',
-  rejectGalleryPhoto: 'Nicht diese Falla',
+  rejectGalleryPhoto: 'Passt dieses Foto nicht?',
+  rejectGalleryPhotoTooltip: 'Dieses Foto aus der Galerie entfernen und als unpassend melden',
   galleryPhotoRemovedToast: 'Foto entfernt · Danke für den Hinweis!',
   sketchTag: 'Entwurf',
   errorHighDemand:
@@ -850,7 +856,8 @@ const IT: Translations = {
     'Non abbiamo trovato alcuna foto corrispondente per confermare questo monumento con sicurezza. Prova ad aggiungere un indizio.',
   galleryTitle: 'Foto di questa falla',
   galleryLoading: 'Caricamento altre foto…',
-  rejectGalleryPhoto: 'Non è questa falla',
+  rejectGalleryPhoto: 'Questa foto non corrisponde?',
+  rejectGalleryPhotoTooltip: 'Rimuovi questa foto dalla galleria e segnala che non appartiene a questa falla',
   galleryPhotoRemovedToast: 'Foto rimossa · Grazie per la segnalazione!',
   sketchTag: 'Bozzetto',
   errorHighDemand:

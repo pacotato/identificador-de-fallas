@@ -243,26 +243,43 @@ export function App() {
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (historyOpen || databaseOpen) return;
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (historyOpen || databaseOpen || isAnalyzing) return;
+      // Don't hijack paste inside an open modal (e.g., About feedback dialog)
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl?.closest('.about-modal')) return;
 
-      const items = event.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith('image/')) {
-          const file = item.getAsFile();
-          if (file) {
-            event.preventDefault();
-            void handleFileSelected(file);
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+
+      let imageFile: File | null = null;
+      if (clipboard.items) {
+        for (const item of Array.from(clipboard.items)) {
+          if (item.type.startsWith('image/')) {
+            const candidate = item.getAsFile();
+            if (candidate) {
+              imageFile = candidate;
+              break;
+            }
+          }
+        }
+      }
+      if (!imageFile && clipboard.files) {
+        for (const file of Array.from(clipboard.files)) {
+          if (file.type.startsWith('image/')) {
+            imageFile = file;
             break;
           }
         }
       }
+
+      if (imageFile) {
+        event.preventDefault();
+        void handleFileSelected(imageFile);
+      }
     };
-    window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
-  }, [handleFileSelected, historyOpen, databaseOpen]);
+    document.addEventListener('paste', onPaste, true);
+    return () => document.removeEventListener('paste', onPaste, true);
+  }, [handleFileSelected, historyOpen, databaseOpen, isAnalyzing]);
 
   const runAnalyze = async (
     skipLocalMatch = false,

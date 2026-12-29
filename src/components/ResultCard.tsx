@@ -870,6 +870,7 @@ export function ResultCard({
                       type="button"
                       className="lightbox-reject-btn"
                       onClick={handleFlagGalleryPhoto}
+                      title={t.rejectGalleryPhotoTooltip}
                     >
                       <Flag size={12} />
                       <span>{t.rejectGalleryPhoto}</span>
