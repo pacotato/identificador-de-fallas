@@ -1169,13 +1169,15 @@ export async function syncWikipediaHistoricalCatalog(): Promise<{
     // Continue with Open Data historical archives
   }
 
-  // 5) Official Open Data València historical archives (CC-BY 4.0) from prior years (2022, 2024, 2025)
+  // 5) Official Open Data València historical archives (CC-BY 4.0) from prior years (2017, 2020/2021, 2022, 2024, 2025)
   interface OpenDataArchiveSource {
     year: number;
     category: FallaCategory;
     url: string;
     sourcePage: string;
-    kind: 'array' | 'ckan' | 'geojson';
+    kind: 'array' | 'ckan' | 'geojson' | 'geojson_combined';
+    overrideYear?: number;
+    sectionSuffix?: string;
   }
 
   const openDataArchives: OpenDataArchiveSource[] = [
@@ -1209,11 +1211,22 @@ export async function syncWikipediaHistoricalCatalog(): Promise<{
       kind: 'geojson',
     },
     {
+      // Official 2020 Fallas monuments postponed by COVID-19 and planted in September 2021 (Grandes + Infantiles)
+      year: 2021,
+      overrideYear: 2021,
+      sectionSuffix: ' (Fallas 2020–2021)',
+      category: 'grande',
+      url: 'https://raw.githubusercontent.com/bluongov/flutter-demo-app/main/assets/valenbisiLoc.json',
+      sourcePage: 'https://valencia.opendatasoft.com/explore/dataset/falles-fallas/',
+      kind: 'geojson_combined',
+    },
+    {
+      // Official 2017 Fallas monuments (Grandes + Infantiles)
       year: 2017,
       category: 'grande',
-      url: 'https://raw.githubusercontent.com/rixy13/Fallas_Valencia/master/Fallas_json',
+      url: 'https://raw.githubusercontent.com/Rinkamika/LaFlama/master/platforms/android/assets/www/datos/Monumentos_falleros.JSON',
       sourcePage: 'https://valencia.opendatasoft.com/explore/dataset/falles-fallas/',
-      kind: 'array',
+      kind: 'geojson_combined',
     },
   ];
 
@@ -1241,41 +1254,60 @@ export async function syncWikipediaHistoricalCatalog(): Promise<{
       } else if (src.kind === 'ckan' && rawJson && typeof rawJson === 'object') {
         const ckan = rawJson as { result?: { records?: Array<Record<string, unknown>> } };
         rows = Array.isArray(ckan.result?.records) ? ckan.result.records : [];
-      } else if (src.kind === 'geojson' && rawJson && typeof rawJson === 'object') {
+      } else if (
+        (src.kind === 'geojson' || src.kind === 'geojson_combined') &&
+        rawJson &&
+        typeof rawJson === 'object'
+      ) {
         const gj = rawJson as { features?: Array<{ properties?: Record<string, unknown> }> };
         rows = (gj.features ?? [])
           .map((f) => f.properties ?? {})
           .filter((p) => Object.keys(p).length > 0);
       }
 
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
+      const pushArchiveEntry = (
+        row: Record<string, unknown>,
+        idx: number,
+        category: FallaCategory,
+        artistKey: string,
+        mottoKey: string,
+        sectionKey: string,
+        bocetoKey: string
+      ) => {
         const commission = cleanArchiveField(row.nombre);
-        if (!commission) continue;
+        if (!commission) return;
 
-        const artist = cleanArchiveField(row.artista);
-        const motto = cleanArchiveField(row.lema);
-        const section = cleanArchiveField(row.seccion);
-        if (!artist && !motto) continue;
+        const artist = cleanArchiveField(row[artistKey]);
+        const motto = cleanArchiveField(row[mottoKey]);
+        const rawSection = cleanArchiveField(row[sectionKey]);
+        if (!artist && !motto) return;
 
-        const boceto = cleanArchiveField(row.boceto);
+        const boceto = cleanArchiveField(row[bocetoKey]);
         const yearFromBoceto = boceto ? extractYearFromText(boceto) : null;
-        const year = yearFromBoceto ?? src.year;
+        const year = src.overrideYear ?? yearFromBoceto ?? src.year;
+        const section = rawSection
+          ? `${rawSection}${src.sectionSuffix ?? ''}`
+          : src.sectionSuffix
+            ? src.sectionSuffix.trim()
+            : null;
 
         const rawAward = cleanArchiveField(row.Premio ?? row.premio);
         let award: string | null = null;
         if (rawAward && /^\d{1,2}$/.test(rawAward)) {
-          award = section
-            ? `${rawAward}º Premio Sección ${section} ${year}`
+          award = rawSection
+            ? `${rawAward}º Premio Sección ${rawSection} ${year}`
             : `${rawAward}º Premio ${year}`;
         }
 
+        const rawCenso = row.id_falla ?? row.id;
         const censo =
-          typeof row.id_falla === 'number' && Number.isFinite(row.id_falla)
-            ? String(row.id_falla)
-            : `idx${i}`;
-        const id = `odv-${year}-${src.category}-${censo}`;
-        if (seen.has(id)) continue;
+          typeof rawCenso === 'number' && Number.isFinite(rawCenso)
+            ? String(rawCenso)
+            : typeof rawCenso === 'string' && /^\d+$/.test(rawCenso.trim())
+              ? rawCenso.trim()
+              : `idx${idx}`;
+        const id = `odv-${year}-${category}-${censo}`;
+        if (seen.has(id)) return;
         seen.add(id);
 
         records.push({
@@ -1284,11 +1316,21 @@ export async function syncWikipediaHistoricalCatalog(): Promise<{
           commission,
           artist,
           motto,
-          category: src.category,
+          category,
           section,
           award,
           sourceUrl: src.sourcePage,
         });
+      };
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (src.kind === 'geojson_combined') {
+          pushArchiveEntry(row, i, 'grande', 'artista', 'lema', 'seccion', 'boceto');
+          pushArchiveEntry(row, i, 'infantil', 'artista_i', 'lema_i', 'seccion_i', 'boceto_i');
+        } else {
+          pushArchiveEntry(row, i, src.category, 'artista', 'lema', 'seccion', 'boceto');
+        }
       }
     } catch {
       // Skip unavailable archive source without failing the rest
