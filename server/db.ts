@@ -141,6 +141,22 @@ export function getDb(): DatabaseSync {
     );
 
     CREATE INDEX IF NOT EXISTS idx_comm_status ON community_confirmations(status);
+
+    CREATE TABLE IF NOT EXISTS community_rejections (
+      id TEXT PRIMARY KEY,
+      dhash TEXT NOT NULL,
+      color_vec TEXT NOT NULL,
+      rejected_year INTEGER,
+      rejected_commission TEXT,
+      rejected_motto TEXT,
+      rejected_image_url TEXT,
+      rejections_count INTEGER NOT NULL DEFAULT 1,
+      voter_hashes TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_rej_dhash ON community_rejections(dhash);
   `);
 
   dbInstance = db;
@@ -1475,7 +1491,9 @@ export function listReferenceImages(
     source === 'wikimedia' ||
     source === 'flickr' ||
     source === 'valencia_boceto' ||
-    source === 'cendra';
+    source === 'cendra' ||
+    source === 'bdfallas' ||
+    source === 'distritofallas';
 
   type RefRow = {
     id: string;
@@ -1973,4 +1991,214 @@ export function loadSeedSnapshotIfEmpty(): boolean {
     console.warn('[Identificador de Fallas Seed] Error cargando snapshot:', err);
     return false;
   }
+}
+
+export interface CommunityRejectionRecord {
+  id: string;
+  dHash: string;
+  colorVecJson: string;
+  rejectedYear: number | null;
+  rejectedCommission: string | null;
+  rejectedMotto: string | null;
+  rejectedImageUrl: string | null;
+  rejectionsCount: number;
+  voterHashesJson: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Records a user's "No es esta" rejection for a specific photo + candidate.
+ * Anti-troll rule:
+ * - Same IP cannot vote twice on the same rejection (deduplicated by salted voterHash).
+ * - Immediately excludes that candidate for the same user, and globally excludes it
+ *   once >= 2 independent voters confirm it's a wrong match.
+ */
+export function recordCommunityRejection(input: {
+  visualSignature: VisualSignature;
+  year?: number | null;
+  commission?: string | null;
+  motto?: string | null;
+  referenceImageUrl?: string | null;
+  voterHash: string;
+}): CommunityRejectionRecord | null {
+  if (!input.commission && !input.referenceImageUrl && !input.motto) return null;
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const normKey = `${(input.commission ?? '').toLowerCase().trim()}|${input.year ?? ''}|${(input.referenceImageUrl ?? '').trim()}`;
+  const existingRows = db
+    .prepare(
+      `SELECT id, dhash, color_vec, rejected_year, rejected_commission, rejected_motto,
+              rejected_image_url, rejections_count, voter_hashes, created_at, updated_at
+       FROM community_rejections`
+    )
+    .all() as Array<{
+    id: string;
+    dhash: string;
+    color_vec: string;
+    rejected_year: number | null;
+    rejected_commission: string | null;
+    rejected_motto: string | null;
+    rejected_image_url: string | null;
+    rejections_count: number;
+    voter_hashes: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+
+  for (const row of existingRows) {
+    const rowKey = `${(row.rejected_commission ?? '').toLowerCase().trim()}|${row.rejected_year ?? ''}|${(row.rejected_image_url ?? '').trim()}`;
+    if (rowKey !== normKey) continue;
+    if (hammingDistanceHex(input.visualSignature.dHash, row.dhash) > 10) continue;
+
+    let colorVec: number[] = [];
+    try {
+      colorVec = JSON.parse(row.color_vec) as number[];
+    } catch {
+      continue;
+    }
+    if (computeVisualSimilarity(input.visualSignature, { dHash: row.dhash, colorVec }) < 88) {
+      continue;
+    }
+
+    let voters: string[] = [];
+    try {
+      voters = JSON.parse(row.voter_hashes) as string[];
+    } catch {
+      voters = [];
+    }
+    if (!voters.includes(input.voterHash)) {
+      voters.push(input.voterHash);
+    }
+    const count = voters.length;
+    const voterHashesJson = JSON.stringify(voters.slice(-50));
+
+    db.prepare(
+      `UPDATE community_rejections
+       SET rejections_count = ?, voter_hashes = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(count, voterHashesJson, now, row.id);
+
+    return {
+      id: row.id,
+      dHash: row.dhash,
+      colorVecJson: row.color_vec,
+      rejectedYear: row.rejected_year,
+      rejectedCommission: row.rejected_commission,
+      rejectedMotto: row.rejected_motto,
+      rejectedImageUrl: row.rejected_image_url,
+      rejectionsCount: count,
+      voterHashesJson,
+      createdAt: row.created_at,
+      updatedAt: now,
+    };
+  }
+
+  const id = `rej-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const colorVecJson = JSON.stringify(input.visualSignature.colorVec);
+  const voterHashesJson = JSON.stringify([input.voterHash]);
+
+  db.prepare(
+    `INSERT INTO community_rejections (
+      id, dhash, color_vec, rejected_year, rejected_commission, rejected_motto,
+      rejected_image_url, rejections_count, voter_hashes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    input.visualSignature.dHash,
+    colorVecJson,
+    input.year ?? null,
+    input.commission?.trim() || null,
+    input.motto?.trim() || null,
+    input.referenceImageUrl?.trim() || null,
+    1,
+    voterHashesJson,
+    now,
+    now
+  );
+
+  return {
+    id,
+    dHash: input.visualSignature.dHash,
+    colorVecJson,
+    rejectedYear: input.year ?? null,
+    rejectedCommission: input.commission?.trim() || null,
+    rejectedMotto: input.motto?.trim() || null,
+    rejectedImageUrl: input.referenceImageUrl?.trim() || null,
+    rejectionsCount: 1,
+    voterHashesJson,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Returns candidates previously rejected for this photo:
+ * - Globally excluded when >= 2 independent users confirmed "No es esta" (anti-troll!).
+ * - Immediately excluded for the same user (matching voterHash).
+ */
+export function findCommunityRejectionsForPhoto(
+  sig: VisualSignature,
+  voterHash?: string
+): Array<{
+  year?: number | null;
+  commission?: string | null;
+  motto?: string | null;
+  referenceImageUrl?: string | null;
+}> {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT dhash, color_vec, rejected_year, rejected_commission, rejected_motto,
+              rejected_image_url, rejections_count, voter_hashes
+       FROM community_rejections`
+    )
+    .all() as Array<{
+    dhash: string;
+    color_vec: string;
+    rejected_year: number | null;
+    rejected_commission: string | null;
+    rejected_motto: string | null;
+    rejected_image_url: string | null;
+    rejections_count: number;
+    voter_hashes: string;
+  }>;
+
+  const out: Array<{
+    year?: number | null;
+    commission?: string | null;
+    motto?: string | null;
+    referenceImageUrl?: string | null;
+  }> = [];
+
+  for (const row of rows) {
+    if (hammingDistanceHex(sig.dHash, row.dhash) > 10) continue;
+    let voters: string[] = [];
+    try {
+      voters = JSON.parse(row.voter_hashes) as string[];
+    } catch {
+      voters = [];
+    }
+    const isConsensus = row.rejections_count >= 2;
+    const isSameVoter = Boolean(voterHash && voters.includes(voterHash));
+    if (!isConsensus && !isSameVoter) continue;
+
+    let colorVec: number[] = [];
+    try {
+      colorVec = JSON.parse(row.color_vec) as number[];
+    } catch {
+      continue;
+    }
+    if (computeVisualSimilarity(sig, { dHash: row.dhash, colorVec }) >= 88) {
+      out.push({
+        year: row.rejected_year,
+        commission: row.rejected_commission,
+        motto: row.rejected_motto,
+        referenceImageUrl: row.rejected_image_url,
+      });
+    }
+  }
+
+  return out;
 }

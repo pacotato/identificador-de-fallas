@@ -1,13 +1,17 @@
-import type { FallaIdentification, Language } from '../types';
+import type { FallaIdentification, GalleryPhoto, Language } from '../types';
 
 export interface ExampleFalla {
   id: string;
   label: string;
   year: number;
+  photoUrl: string;
+  photoPageUrl: string;
+  gallery: GalleryPhoto[];
   base: Omit<FallaIdentification, 'summary' | 'visualClues' | 'section' | 'award'>;
   localized: Record<
     Language,
     {
+      commission?: string;
       section: string | null;
       award: string | null;
       summary: string;
@@ -21,6 +25,33 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
     id: 'ayuntamiento-2022',
     label: 'Ayuntamiento · 2022',
     year: 2022,
+    photoUrl:
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg/640px-Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
+    photoPageUrl:
+      'https://commons.wikimedia.org/wiki/File:Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
+    gallery: [
+      {
+        imageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg/640px-Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
+        fullImageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/3/32/Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
+        pageUrl:
+          'https://commons.wikimedia.org/wiki/File:Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
+        title: 'Plaza del Ayuntamiento · 2022',
+        sourceLabel: 'Wikimedia Commons',
+        isSketch: false,
+      },
+      {
+        imageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg/640px-Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg',
+        fullImageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/c/c9/Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg',
+        pageUrl: 'https://commons.wikimedia.org/wiki/File:Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg',
+        title: 'Plaza del Ayuntamiento · 2022',
+        sourceLabel: 'Wikimedia Commons',
+        isSketch: false,
+      },
+    ],
     base: {
       isFalla: true,
       year: 2022,
@@ -108,6 +139,41 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
     id: 'exposicion-2023',
     label: 'Exposición · 2023',
     year: 2023,
+    photoUrl:
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/92/Exposici%C3%B3_MMXXIII_-_01.jpg/640px-Exposici%C3%B3_MMXXIII_-_01.jpg',
+    photoPageUrl: 'https://commons.wikimedia.org/wiki/File:Exposici%C3%B3_MMXXIII_-_01.jpg',
+    gallery: [
+      {
+        imageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/9/92/Exposici%C3%B3_MMXXIII_-_01.jpg/640px-Exposici%C3%B3_MMXXIII_-_01.jpg',
+        fullImageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/9/92/Exposici%C3%B3_MMXXIII_-_01.jpg',
+        pageUrl: 'https://commons.wikimedia.org/wiki/File:Exposici%C3%B3_MMXXIII_-_01.jpg',
+        title: 'Exposición - Micer Mascó · 2023',
+        sourceLabel: 'Wikimedia Commons',
+        isSketch: false,
+      },
+      {
+        imageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Exposici%C3%B3_MMXXIII_-_02.jpg/640px-Exposici%C3%B3_MMXXIII_-_02.jpg',
+        fullImageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/6/68/Exposici%C3%B3_MMXXIII_-_02.jpg',
+        pageUrl: 'https://commons.wikimedia.org/wiki/File:Exposici%C3%B3_MMXXIII_-_02.jpg',
+        title: 'Exposición - Micer Mascó · 2023',
+        sourceLabel: 'Wikimedia Commons',
+        isSketch: false,
+      },
+      {
+        imageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/1/16/Exposici%C3%B3_MMXXIII_-_03.jpg/640px-Exposici%C3%B3_MMXXIII_-_03.jpg',
+        fullImageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/1/16/Exposici%C3%B3_MMXXIII_-_03.jpg',
+        pageUrl: 'https://commons.wikimedia.org/wiki/File:Exposici%C3%B3_MMXXIII_-_03.jpg',
+        title: 'Exposición - Micer Mascó · 2023',
+        sourceLabel: 'Wikimedia Commons',
+        isSketch: false,
+      },
+    ],
     base: {
       isFalla: true,
       year: 2023,
@@ -195,6 +261,31 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
     id: 'ayuntamiento-2018',
     label: 'Ayuntamiento · 2018',
     year: 2018,
+    photoUrl:
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Falla_Ayuntamiento_2018_07.jpg/640px-Falla_Ayuntamiento_2018_07.jpg',
+    photoPageUrl: 'https://commons.wikimedia.org/wiki/File:Falla_Ayuntamiento_2018_07.jpg',
+    gallery: [
+      {
+        imageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Falla_Ayuntamiento_2018_07.jpg/640px-Falla_Ayuntamiento_2018_07.jpg',
+        fullImageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/1/11/Falla_Ayuntamiento_2018_07.jpg',
+        pageUrl: 'https://commons.wikimedia.org/wiki/File:Falla_Ayuntamiento_2018_07.jpg',
+        title: 'Plaza del Ayuntamiento · 2018',
+        sourceLabel: 'Wikimedia Commons',
+        isSketch: false,
+      },
+      {
+        imageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/0/06/Falla.Okuda_San_Miguel.png/640px-Falla.Okuda_San_Miguel.png',
+        fullImageUrl:
+          'https://upload.wikimedia.org/wikipedia/commons/0/06/Falla.Okuda_San_Miguel.png',
+        pageUrl: 'https://commons.wikimedia.org/wiki/File:Falla.Okuda_San_Miguel.png',
+        title: 'Plaza del Ayuntamiento · 2018 (Okuda San Miguel)',
+        sourceLabel: 'Wikimedia Commons',
+        isSketch: false,
+      },
+    ],
     base: {
       isFalla: true,
       year: 2018,
@@ -282,11 +373,17 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
 
 export function getExampleResult(example: ExampleFalla, language: Language): FallaIdentification {
   const loc = example.localized[language] ?? example.localized.es;
+  const vaCommission =
+    example.id === 'exposicion-2023'
+      ? 'Exposició - Misser Mascó - A. Baca'
+      : "Plaça de l'Ajuntament (Falla Municipal)";
   return {
     ...example.base,
+    commission: language === 'va' ? vaCommission : example.base.commission,
     section: loc.section,
     award: loc.award,
     summary: loc.summary,
     visualClues: loc.visualClues,
+    confirmedGallery: example.gallery,
   };
 }

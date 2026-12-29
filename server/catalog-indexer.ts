@@ -1852,30 +1852,32 @@ export async function indexCendraDigitalFallas(maxNewImages = 2500): Promise<{
   try {
     // Prioritize real Plantà / Fotos Fallas categories first, then Bocetos (2012–2027) & recent València posts!
     const categoryTargets: Array<{ id: number; label: string; maxPages: number; requireFallaWord?: boolean }> = [
-      { id: 186, label: 'Fotos', maxPages: 8 },
-      { id: 269, label: 'Fotos 2', maxPages: 7 },
-      { id: 305, label: 'Fotos 2018', maxPages: 4 },
-      { id: 295, label: 'Fotos 2017', maxPages: 4 },
-      { id: 267, label: 'Fotos 2015', maxPages: 5 },
-      { id: 262, label: 'Fotos 2014', maxPages: 4 },
-      { id: 247, label: 'Fotos 2013', maxPages: 4 },
-      { id: 207, label: 'Fotos Fallas', maxPages: 3 },
-      { id: 206, label: 'Plantà 2011', maxPages: 3 },
-      { id: 229, label: 'Plantà 2012', maxPages: 3 },
-      { id: 245, label: 'Plantà 2013', maxPages: 3 },
-      { id: 261, label: 'Plantà 2014', maxPages: 3 },
+      { id: 186, label: 'Fotos', maxPages: 12 },
+      { id: 269, label: 'Fotos 2', maxPages: 12 },
+      { id: 305, label: 'Fotos 2018', maxPages: 6 },
+      { id: 295, label: 'Fotos 2017', maxPages: 6 },
+      { id: 267, label: 'Fotos 2015', maxPages: 7 },
+      { id: 262, label: 'Fotos 2014', maxPages: 6 },
+      { id: 247, label: 'Fotos 2013', maxPages: 6 },
+      { id: 207, label: 'Fotos Fallas', maxPages: 5 },
+      { id: 206, label: 'Plantà 2011', maxPages: 5 },
+      { id: 229, label: 'Plantà 2012', maxPages: 5 },
+      { id: 245, label: 'Plantà 2013', maxPages: 5 },
+      { id: 261, label: 'Plantà 2014', maxPages: 5 },
       // Recent 2024–2027 posts (bocetos + plantà) in Actualidad
-      { id: 1, label: 'Actualidad reciente', maxPages: 18, requireFallaWord: true },
-      // Bocetos from years missing in Open Data (2025, 2023, 2018, 2015, 2014, 2013, 2012)
-      { id: 332, label: 'Bocetos 2025', maxPages: 3 },
-      { id: 330, label: 'Bocetos 2023', maxPages: 10 },
-      { id: 303, label: 'Bocetos 2018', maxPages: 12 },
-      { id: 294, label: 'Bocetos', maxPages: 10 },
-      { id: 264, label: 'Bocetos 2015', maxPages: 10 },
-      { id: 251, label: 'Bocetos 2014', maxPages: 8 },
-      { id: 233, label: 'Bocetos 2013', maxPages: 8 },
-      { id: 210, label: 'Bocetos 2012', maxPages: 8 },
-      { id: 179, label: 'Bocetos Fallas', maxPages: 8 },
+      { id: 1, label: 'Actualidad reciente', maxPages: 35, requireFallaWord: true },
+      // Full Fallas by year categories (València monuments & bocetos 2012–2025)
+      { id: 332, label: 'Bocetos 2025', maxPages: 4 },
+      { id: 330, label: 'Bocetos 2023', maxPages: 14 },
+      { id: 308, label: 'Fallas 2023', maxPages: 25, requireFallaWord: true },
+      { id: 303, label: 'Bocetos 2018', maxPages: 18 },
+      { id: 301, label: 'Fallas 2018', maxPages: 20, requireFallaWord: true },
+      { id: 294, label: 'Bocetos', maxPages: 18 },
+      { id: 264, label: 'Bocetos 2015', maxPages: 18 },
+      { id: 251, label: 'Bocetos 2014', maxPages: 16 },
+      { id: 233, label: 'Bocetos 2013', maxPages: 18 },
+      { id: 210, label: 'Bocetos 2012', maxPages: 18 },
+      { id: 179, label: 'Bocetos Fallas', maxPages: 16 },
     ];
 
     interface CendraPost {
@@ -2004,6 +2006,353 @@ export async function indexCendraDigitalFallas(maxNewImages = 2500): Promise<{
 
     const stats = getDatabaseStats();
     progress.lastMessage = `Cendra Digital indexado: +${progress.added} imágenes nuevas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+function extractBestDistritoImageUrl(contentHtml: string): string | null {
+  if (!contentHtml) return null;
+  const matches = contentHtml.match(
+    /https?:\/\/(?:www\.)?distritofallas\.com\/wp-content\/uploads\/[^"'\s<>]+\.(?:jpe?g|png|webp)/gi
+  );
+  if (!matches || matches.length === 0) return null;
+  const filtered = matches.filter(
+    (u) => !/logo|banner|avatar|icon|cartel|fallera-mayor|presidente/i.test(u)
+  );
+  if (filtered.length === 0) return null;
+  const medium = filtered.find((u) => /-\d{3}x\d{2,3}\.(?:jpe?g|png|webp)$/i.test(u));
+  return medium ?? filtered[0];
+}
+
+/**
+ * Indexes València Fallas monument photos and sketches from Distrito Fallas (`Fallas y sus artistas`, category 107).
+ */
+export async function indexDistritoFallas(maxNewImages = 800): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('distritofallas');
+  const clampedLimit = Math.max(20, Math.min(2500, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'distritofallas',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Consultando archivo de monumentos de Distrito Fallas…',
+  };
+
+  try {
+    interface DistritoPost {
+      id?: number;
+      date?: string;
+      link?: string;
+      title?: { rendered?: string };
+      content?: { rendered?: string };
+    }
+
+    interface DistritoCandidate {
+      id: string;
+      title: string;
+      year: number | null;
+      commission: string | null;
+      artist: string | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: DistritoCandidate[] = [];
+    const seenIds = new Set<string>(existingIds);
+
+    for (let page = 1; page <= 45; page++) {
+      if (candidates.length >= clampedLimit) break;
+
+      const apiUrl = new URL('https://www.distritofallas.com/wp-json/wp/v2/posts');
+      apiUrl.searchParams.set('categories', '107'); // Fallas y sus artistas (2,726 posts)
+      apiUrl.searchParams.set('per_page', '25');
+      apiUrl.searchParams.set('page', String(page));
+      apiUrl.searchParams.set('_fields', 'id,date,link,title,content');
+
+      try {
+        const res = await fetch(apiUrl.toString(), {
+          headers: { 'User-Agent': USER_AGENT },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) break;
+        const posts = (await res.json()) as DistritoPost[];
+        if (!Array.isArray(posts) || posts.length === 0) break;
+
+        for (const post of posts) {
+          if (candidates.length >= clampedLimit) break;
+          if (!post.id || !post.link) continue;
+
+          const id = `df-${post.id}`;
+          if (seenIds.has(id)) continue;
+
+          const title = decodeHtmlEntities(post.title?.rendered ?? '');
+          if (!title) continue;
+
+          if (OTHER_TOWN_SKIP_REGEX.test(title)) continue;
+          if (SKIP_TITLE_PATTERNS.some((re) => re.test(title))) continue;
+          if (
+            /\bpol[ií]tic|\bconcejal|\balcalde|\bpresidente|\bfallera mayor|\bexaltaci|\bcurso\b|\bcongreso\b|\bsubvenci|\bpresupuesto\b|\bfallece|\bmuere|\bpremio\s+de\s+teatro|\bloter[ií]a/i.test(
+              title
+            )
+          ) {
+            continue;
+          }
+
+          const thumbUrl = extractBestDistritoImageUrl(post.content?.rendered ?? '');
+          if (!thumbUrl) continue;
+
+          const parsed = parseCendraPostMetadata(title, post.date ?? '');
+          seenIds.add(id);
+          candidates.push({
+            id,
+            title,
+            year: parsed.year,
+            commission: parsed.commission,
+            artist: parsed.artist,
+            category: parsed.category,
+            pageUrl: post.link,
+            thumbUrl,
+          });
+        }
+
+        if (posts.length < 25) break;
+        await new Promise((r) => setTimeout(r, 150));
+      } catch {
+        break;
+      }
+    }
+
+    progress.total = candidates.length;
+    progress.lastMessage = `Calculando firmas visuales de ${candidates.length} imágenes de Distrito Fallas…`;
+
+    await runWithConcurrency(
+      candidates,
+      4,
+      async (item) => {
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        progress.processed += 1;
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'distritofallas',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: item.artist,
+            motto: null,
+            category: item.category,
+            section: null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // Skip undecodable image
+        }
+      },
+      90
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Distrito Fallas indexado: +${progress.added} imágenes nuevas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+function toTitleCaseSpanish(raw: string): string {
+  const lowerWords = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'i', 'en', 'a', 'd', 'l']);
+  return raw
+    .toLowerCase()
+    .split(/\s+/)
+    .map((word, idx) => {
+      if (!word) return '';
+      if (idx > 0 && lowerWords.has(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ')
+    .trim();
+}
+
+/**
+ * Indexes real monument photographs and rich structured Schema.org JSON-LD metadata
+ * (commission, artist, motto, year, real photo .webp) from BDFallas (21,202 monument pages, robots Allow: /).
+ * Uses even striding across the sitemap so all commissions A–Z and decades are covered evenly.
+ */
+export async function indexBDFallas(maxNewImages = 2000): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('bdfallas');
+  const clampedLimit = Math.max(20, Math.min(4000, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'bdfallas',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Descargando índice público de monumentos de BDFallas…',
+  };
+
+  try {
+    const smRes = await fetch('https://www.bdfallas.com/sitemap.xml', {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!smRes.ok) {
+      throw new Error(`BDFallas sitemap HTTP ${smRes.status}`);
+    }
+    const smXml = await smRes.text();
+    const allFallaUrls = Array.from(
+      smXml.matchAll(/<loc>(https:\/\/www\.bdfallas\.com\/falla\/[^<]+)<\/loc>/g),
+      (m) => m[1]
+    );
+
+    // Filter out already-indexed BDFallas IDs
+    const pendingUrls = allFallaUrls.filter((u) => {
+      const idMatch = u.match(/\/(\d+)\/?$/);
+      if (!idMatch) return false;
+      return !existingIds.has(`bdf-${idMatch[1]}`);
+    });
+
+    // Even stride across the full A-Z sitemap so every commission & decade gets broad representation
+    const selectedUrls: string[] = [];
+    if (pendingUrls.length <= clampedLimit) {
+      selectedUrls.push(...pendingUrls);
+    } else {
+      const stride = pendingUrls.length / clampedLimit;
+      for (let i = 0; i < clampedLimit; i++) {
+        selectedUrls.push(pendingUrls[Math.floor(i * stride)]);
+      }
+    }
+
+    progress.total = selectedUrls.length;
+    progress.lastMessage = `Indexando ${selectedUrls.length} fichas y fotos reales de BDFallas…`;
+
+    await runWithConcurrency(
+      selectedUrls,
+      4,
+      async (pageUrl) => {
+        progress.processed += 1;
+        const idMatch = pageUrl.match(/\/(\d+)\/?$/);
+        if (!idMatch) return;
+        const id = `bdf-${idMatch[1]}`;
+
+        try {
+          const res = await fetch(pageUrl, {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!res.ok) return;
+          const html = await res.text();
+
+          const ldMatch = html.match(
+            /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i
+          );
+          if (!ldMatch?.[1]) return;
+
+          const ldJson = JSON.parse(ldMatch[1]) as {
+            '@graph'?: Array<Record<string, unknown>>;
+            '@type'?: string;
+            name?: string;
+            description?: string;
+            dateCreated?: string | number;
+            image?: string;
+            creator?: { name?: string };
+          };
+          const artwork =
+            (Array.isArray(ldJson['@graph'])
+              ? ldJson['@graph'].find((g) => g['@type'] === 'VisualArtwork')
+              : ldJson['@type'] === 'VisualArtwork'
+                ? ldJson
+                : null) as Record<string, unknown> | null;
+          if (!artwork) return;
+
+          const imageUrl = typeof artwork.image === 'string' ? artwork.image.trim() : '';
+          if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) return;
+          if (/placeholder|no-foto|sin-foto|default|logo|escudo/i.test(imageUrl)) return;
+
+          const rawName = typeof artwork.name === 'string' ? artwork.name.trim() : '';
+          if (!rawName) return;
+          const commission = toTitleCaseSpanish(rawName);
+
+          const creatorObj = artwork.creator as { name?: string } | undefined;
+          const rawArtist = typeof creatorObj?.name === 'string' ? creatorObj.name.trim() : '';
+          const artist =
+            rawArtist && !/^desconocido$|^sin artista$/i.test(rawArtist)
+              ? toTitleCaseSpanish(rawArtist)
+              : null;
+
+          const rawMotto =
+            typeof artwork.description === 'string' ? artwork.description.trim() : '';
+          const motto =
+            rawMotto && rawMotto.length >= 2 && !/^sin lema$/i.test(rawMotto)
+              ? rawMotto
+              : null;
+
+          const rawYear = Number(artwork.dateCreated);
+          const year = Number.isFinite(rawYear) && rawYear >= 1880 && rawYear <= 2035 ? rawYear : null;
+
+          const isInfantil =
+            /\binfantil\b/i.test(html.slice(0, 6000)) &&
+            /category\/i|falla\s+infantil|secci[oó]n\s+infantil/i.test(html.slice(0, 10000));
+          const category: FallaCategory = isInfantil ? 'infantil' : 'grande';
+
+          const buf = await fetchImageBuffer(imageUrl);
+          if (!buf) return;
+          const sig = await computeVisualSignatureFromBuffer(buf);
+
+          upsertReferenceImage({
+            id,
+            source: 'bdfallas',
+            title: motto ? `${commission} — ${motto}` : commission,
+            year,
+            commission,
+            artist,
+            motto,
+            category,
+            section: null,
+            pageUrl,
+            thumbUrl: imageUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // Ignore individual parse/network failures
+        }
+      },
+      90
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `BDFallas indexado: +${progress.added} monumentos con foto real (total: ${stats.referenceTotal}).`;
     return { stats, added: progress.added, processed: progress.processed };
   } finally {
     progress.running = false;

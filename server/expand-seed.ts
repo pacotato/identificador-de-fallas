@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import { exportSeedSnapshot, getDatabaseStats, loadSeedSnapshotIfEmpty } from './db.js';
 import {
+  indexBDFallas,
   indexCendraDigitalFallas,
+  indexDistritoFallas,
   indexFlickrFallas,
   indexFlickrWithApiKey,
   indexOpenverseFlickrFallas,
@@ -31,14 +33,14 @@ async function main() {
     console.log(`Wikimedia categories done: +${wm.added} added (${wm.processed} processed)`);
   }
 
-  const wmDeepLimit = Number(process.env.WM_DEEP_LIMIT ?? 1200);
+  const wmDeepLimit = Number(process.env.WM_DEEP_LIMIT ?? 0);
   if (wmDeepLimit > 0) {
     console.log(`Indexing Wikimedia Commons deep file search (up to +${wmDeepLimit})...`);
     const wmDeep = await indexWikimediaCommonsDeepSearch(wmDeepLimit);
     console.log(`Wikimedia deep done: +${wmDeep.added} added (${wmDeep.processed} processed)`);
   }
 
-  const ovLimit = Number(process.env.OV_LIMIT ?? 1200);
+  const ovLimit = Number(process.env.OV_LIMIT ?? 0);
   if (ovLimit > 0) {
     console.log(`Indexing Openverse CC Flickr archive (up to +${ovLimit})...`);
     const ov = await indexOpenverseFlickrFallas(ovLimit);
@@ -50,6 +52,20 @@ async function main() {
     console.log(`Indexing Cendra Digital photos & bocetos (up to +${cendraLimit})...`);
     const cd = await indexCendraDigitalFallas(cendraLimit);
     console.log(`Cendra Digital done: +${cd.added} added (${cd.processed} processed)`);
+  }
+
+  const dfLimit = Number(process.env.DF_LIMIT ?? 800);
+  if (dfLimit > 0) {
+    console.log(`Indexing Distrito Fallas monument archive (up to +${dfLimit})...`);
+    const df = await indexDistritoFallas(dfLimit);
+    console.log(`Distrito Fallas done: +${df.added} added (${df.processed} processed)`);
+  }
+
+  const bdfLimit = Number(process.env.BDF_LIMIT ?? 2000);
+  if (bdfLimit > 0) {
+    console.log(`Indexing BDFallas structured monuments & photos (up to +${bdfLimit})...`);
+    const bdf = await indexBDFallas(bdfLimit);
+    console.log(`BDFallas done: +${bdf.added} added (${bdf.processed} processed)`);
   }
 
   const flickrKey = process.env.FLICKR_API_KEY?.trim();

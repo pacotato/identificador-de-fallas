@@ -16,9 +16,11 @@ import {
   initTursoAndPullIntoLocalDb,
   isTursoConfigured,
   pushCommunityConfirmationToTurso,
+  pushCommunityRejectionToTurso,
 } from './cloud-store.js';
 import {
   deleteArchivedFalla,
+  findCommunityRejectionsForPhoto,
   findNearbyOfficialFallas,
   findReferenceImageMatches,
   findVerifiedCommunityMatches,
@@ -29,6 +31,7 @@ import {
   listReferenceImages,
   loadSeedSnapshotIfEmpty,
   recordCommunityConfirmation,
+  recordCommunityRejection,
   saveArchivedFalla,
   searchCatalogByKeywords,
   searchHistoricalFallas,
@@ -288,7 +291,11 @@ function buildReferenceCatalogIdentification(
         ? 'Flickr'
         : match.source === 'cendra'
           ? 'Cendra Digital'
-          : 'Wikimedia Commons';
+          : match.source === 'bdfallas'
+            ? 'BDFallas'
+            : match.source === 'distritofallas'
+              ? 'Distrito Fallas'
+              : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -330,7 +337,11 @@ function buildReferenceCatalogIdentification(
             ? 'Flickr'
             : m.source === 'cendra'
               ? 'Cendra Digital'
-              : 'Wikimedia Commons',
+              : m.source === 'bdfallas'
+                ? 'BDFallas'
+                : m.source === 'distritofallas'
+                  ? 'Distrito Fallas'
+                  : 'Wikimedia Commons',
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
@@ -870,7 +881,9 @@ app.get('/api/database/references', (req, res) => {
     rawSource === 'wikimedia' ||
     rawSource === 'flickr' ||
     rawSource === 'valencia_boceto' ||
-    rawSource === 'cendra'
+    rawSource === 'cendra' ||
+    rawSource === 'bdfallas' ||
+    rawSource === 'distritofallas'
       ? rawSource
       : undefined;
   const records = listReferenceImages(q, limit, source).map((rec) => ({
@@ -1135,6 +1148,49 @@ app.post('/api/translate-result', async (req, res) => {
   }
 });
 
+// --- Anti-Troll Persistent User Rejections ("No es esta") ---
+app.post('/api/reject-match', (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      year?: number | null;
+      commission?: string | null;
+      motto?: string | null;
+      referenceImageUrl?: string | null;
+      visualSignature?: VisualSignature;
+    };
+    if (!isValidVisualSignature(body.visualSignature)) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+
+    const salt = process.env.VOTER_HASH_SALT || 'identificador-fallas-v1';
+    const voterHash = crypto
+      .createHash('sha256')
+      .update(`${salt}:${req.ip || 'local'}`)
+      .digest('hex')
+      .slice(0, 24);
+
+    const saved = recordCommunityRejection({
+      visualSignature: body.visualSignature,
+      year: typeof body.year === 'number' && Number.isFinite(body.year) ? body.year : null,
+      commission: typeof body.commission === 'string' ? body.commission : null,
+      motto: typeof body.motto === 'string' ? body.motto : null,
+      referenceImageUrl: typeof body.referenceImageUrl === 'string' ? body.referenceImageUrl : null,
+      voterHash,
+    });
+
+    if (saved) {
+      pushCommunityRejectionToTurso(saved).catch(() => {
+        // Silent background Turso sync
+      });
+    }
+
+    res.json({ ok: true, count: saved?.rejectionsCount ?? 0 });
+  } catch {
+    res.status(500).json({ ok: false });
+  }
+});
+
 // --- Multi-layer 100% Free Identification Pipeline ---
 
 app.post('/api/identify', async (req, res) => {
@@ -1174,9 +1230,24 @@ app.post('/api/identify', async (req, res) => {
         ? body.mimeType.toLowerCase()
         : 'image/jpeg';
 
-    const rejectedCandidates: RejectedCandidate[] = Array.isArray(body.rejectedCandidates)
+    const salt = process.env.VOTER_HASH_SALT || 'identificador-fallas-v1';
+    const voterHash = crypto
+      .createHash('sha256')
+      .update(`${salt}:${clientIp}`)
+      .digest('hex')
+      .slice(0, 24);
+
+    const persistedRejections: RejectedCandidate[] = isValidVisualSignature(body.visualSignature)
+      ? findCommunityRejectionsForPhoto(body.visualSignature, voterHash)
+      : [];
+
+    const clientRejected: RejectedCandidate[] = Array.isArray(body.rejectedCandidates)
       ? body.rejectedCandidates.slice(0, 12)
       : [];
+    const rejectedCandidates: RejectedCandidate[] = [
+      ...clientRejected,
+      ...persistedRejections,
+    ].slice(0, 24);
     const hasRejections = rejectedCandidates.length > 0;
     const dbStats = getDatabaseStats();
     const localImagesChecked = dbStats.archivedCount + dbStats.referenceTotal;

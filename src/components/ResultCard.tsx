@@ -38,6 +38,7 @@ interface ResultCardProps {
   onNewAnalysis: () => void;
   onForceAiReanalyze?: () => void;
   onConfirmCandidate?: (candidate: VisualCandidate) => void;
+  onRejectCandidate?: (candidate: VisualCandidate) => void;
   onKeepSearching?: (rejected: RejectedCandidate[]) => void;
   onSaveToArchive?: (payload: {
     year: number | null;
@@ -63,6 +64,7 @@ export function ResultCard({
   onNewAnalysis,
   onForceAiReanalyze,
   onConfirmCandidate,
+  onRejectCandidate,
   onKeepSearching,
   onSaveToArchive,
 }: ResultCardProps) {
@@ -162,6 +164,7 @@ export function ResultCard({
         : toProxiedImageUrl(activeCandidate.referenceImageUrl);
 
       const handleRejectCurrent = () => {
+        onRejectCandidate?.(activeCandidate);
         const nextRejected: RejectedCandidate = {
           year: activeCandidate.year,
           artist: activeCandidate.artist,

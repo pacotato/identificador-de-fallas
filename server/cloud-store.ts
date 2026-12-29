@@ -1,4 +1,8 @@
-import { getDb, type CommunityConfirmationRecord } from './db.js';
+import {
+  getDb,
+  type CommunityConfirmationRecord,
+  type CommunityRejectionRecord,
+} from './db.js';
 import type { FallaCategory } from './types.js';
 
 interface TursoArg {
@@ -119,10 +123,31 @@ export async function initTursoAndPullIntoLocalDb(): Promise<{
                    ai_visual_score, status, confirmations_count, voter_hashes, created_at, updated_at
             FROM community_confirmations`,
     },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS community_rejections (
+        id TEXT PRIMARY KEY,
+        dhash TEXT NOT NULL,
+        color_vec TEXT NOT NULL,
+        rejected_year INTEGER,
+        rejected_commission TEXT,
+        rejected_motto TEXT,
+        rejected_image_url TEXT,
+        rejections_count INTEGER NOT NULL DEFAULT 1,
+        voter_hashes TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    },
+    {
+      sql: `SELECT id, dhash, color_vec, rejected_year, rejected_commission, rejected_motto,
+                   rejected_image_url, rejections_count, voter_hashes, created_at, updated_at
+            FROM community_rejections`,
+    },
   ]);
 
   const rows = res?.results?.[1]?.response?.result?.rows ?? [];
-  if (rows.length === 0) {
+  const rejRows = res?.results?.[3]?.response?.result?.rows ?? [];
+  if (rows.length === 0 && rejRows.length === 0) {
     return { enabled: true, pulledConfirmations: 0 };
   }
 
@@ -133,6 +158,12 @@ export async function initTursoAndPullIntoLocalDb(): Promise<{
       summary, reference_image_url, reference_page_url, dhash, color_vec,
       ai_visual_score, status, confirmations_count, voter_hashes, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insRej = db.prepare(`
+    INSERT OR REPLACE INTO community_rejections (
+      id, dhash, color_vec, rejected_year, rejected_commission, rejected_motto,
+      rejected_image_url, rejections_count, voter_hashes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   let pulled = 0;
@@ -170,12 +201,59 @@ export async function initTursoAndPullIntoLocalDb(): Promise<{
       );
       pulled += 1;
     }
+    for (const r of rejRows) {
+      const val = (idx: number) => (r[idx]?.type === 'null' ? null : (r[idx]?.value ?? null));
+      const id = val(0);
+      const dhash = val(1);
+      if (!id || !dhash) continue;
+      insRej.run(
+        id,
+        dhash,
+        val(2) ?? '[]',
+        val(3) !== null ? Number(val(3)) : null,
+        val(4),
+        val(5),
+        val(6),
+        Number(val(7) ?? 1),
+        val(8) ?? '[]',
+        val(9) ?? new Date().toISOString(),
+        val(10) ?? new Date().toISOString()
+      );
+    }
     db.exec('COMMIT');
   } catch {
     db.exec('ROLLBACK');
   }
 
   return { enabled: true, pulledConfirmations: pulled };
+}
+
+export async function pushCommunityRejectionToTurso(
+  rec: CommunityRejectionRecord
+): Promise<boolean> {
+  if (!isTursoConfigured()) return false;
+  const res = await execTurso([
+    {
+      sql: `INSERT OR REPLACE INTO community_rejections (
+        id, dhash, color_vec, rejected_year, rejected_commission, rejected_motto,
+        rejected_image_url, rejections_count, voter_hashes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        rec.id,
+        rec.dHash,
+        rec.colorVecJson,
+        rec.rejectedYear,
+        rec.rejectedCommission,
+        rec.rejectedMotto,
+        rec.rejectedImageUrl,
+        rec.rejectionsCount,
+        rec.voterHashesJson,
+        rec.createdAt,
+        rec.updatedAt,
+      ],
+    },
+  ]);
+  return Boolean(res && !res.results?.[0]?.error);
 }
 
 export async function pushCommunityConfirmationToTurso(

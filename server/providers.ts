@@ -998,22 +998,23 @@ export async function filterGalleryPhotosVisuallyWithGemini(params: {
   if (validItems.length === 0) return alreadyApproved;
 
   const fallaDesc = [params.commission, params.year, params.motto].filter(Boolean).join(' · ');
-  const prompt = `You are a strict visual photo curator for a Fallas de València gallery.
+  const prompt = `You are an ULTRA-STRICT visual photo curator for a Fallas de València gallery.
 Image 0 is the CONFIRMED photograph of the falla monument${fallaDesc ? ` (${fallaDesc})` : ''}.
 Images 1 through ${validItems.length} are candidate images scraped from webpages or image search.
 
 TASK:
-Inspect Images 1..${validItems.length} and separate them into:
-- "realPhotoIndices": indices of REAL photographs that genuinely depict THIS EXACT SAME physical falla monument (from any angle, distance, historical film/photo, or close-up of its main sculptures).
-- "sketchIndices": indices of drawings, official sketches (bocetos / esbossos), or scale models (maquetas) of THIS EXACT SAME falla monument.
+For EACH image 1..${validItems.length}, compare the ACTUAL PHYSICAL SCULPTURE (central figure, pose, costume, face, sculpted pedestal/base, ninots) against Image 0.
+Separate ONLY 100% CONFIRMED matches into:
+- "realPhotoIndices": indices of REAL photographs (color OR vintage black-and-white / sepia film!) that unmistakably depict THIS EXACT SAME physical falla monument (same central sculpture / figures / composition as Image 0).
+- "sketchIndices": indices of genuine hand drawings, watercolors, architectural illustrations, 3D concept renders, or tabletop scale models (maquetas) of THIS EXACT SAME falla monument.
 
-BE ULTRA STRICT:
-- REJECT any photo of a DIFFERENT falla monument (e.g. from website sidebars, "related posts", or another year).
-- REJECT any photo of real people/Falleras posing (Falleras Mayores, Corte de Honor, portraits, crowds) without this exact monument.
-- REJECT logos, banners, maps, posters, or unrelated graphics.
+CRITICAL ANTI-ERROR RULES:
+1. HISTORICAL / B&W PHOTO TRAP: Two DIFFERENT historical fallas from the 1940s–1970s in Plaza del Ayuntamiento share the exact same background buildings and black-and-white/sepia film look! NEVER approve another year's falla just because it is in the same square or has the same vintage B&W look. ONLY approve an image if you can recognize the EXACT SAME sculpted central figure(s) and distinctive shapes from Image 0! When in doubt, REJECT!
+2. REAL PHOTO vs SKETCH RULE: A real street/outdoor photograph (even black-and-white, grainy, sepia, or historical!) MUST NEVER be put in "sketchIndices" — put it in "realPhotoIndices" (if it matches) or reject it. ONLY drawings, paintings, illustrations, or miniature maquetas go in "sketchIndices".
+3. REJECT any photo of a DIFFERENT falla, website sidebar/related-post thumbnails, Falleras Mayores / people posing without this exact monument, logos, banners, posters, or unrelated scenes.
 
 Return ONLY valid JSON:
-{"realPhotoIndices":[1,3],"sketchIndices":[4]}`;
+{"realPhotoIndices":[1],"sketchIndices":[]}`;
 
   const parts: Array<Record<string, unknown>> = [
     {
@@ -1293,9 +1294,11 @@ export async function verifyAndAttachVisualCandidates(params: {
       const verdict: VisualMatchVerdict = cmp.verdict;
       const score = cmp.score;
       const reason: string | null = cmp.reason || null;
-      const isSketch =
-        cmp.image2IsSketch ||
-        isLikelySketchImage(refPhoto.imageUrl, draft.commission, refPhoto.sourceLabel);
+      // Trust Gemini's visual judgment for real photo vs sketch! Only force sketch by URL for official Open Data bocetos (_bm/_bi).
+      const isOfficialBocetoUrl = /mapas\.valencia\.es\/.*_b[mi]\.(?:jpe?g|png|webp)/i.test(
+        refPhoto.imageUrl
+      );
+      const isSketch = cmp.image2IsSketch || isOfficialBocetoUrl;
 
       const vc: VisualCandidate = {
         id: draft.id,

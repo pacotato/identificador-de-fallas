@@ -8,12 +8,14 @@ import {
 } from './prompt.js';
 import {
   computeVisualSimilarity,
+  findCommunityRejectionsForPhoto,
   findReferencePhotoByMetadata,
   findVerifiedCommunityMatches,
   getDb,
   listReferenceImages,
   loadSeedSnapshotIfEmpty,
   recordCommunityConfirmation,
+  recordCommunityRejection,
   searchCatalogByKeywords,
 } from './db.js';
 import {
@@ -606,4 +608,58 @@ test('bilingual València commission search & language display maps ES <-> VA cl
   assert.ok(hits.length >= 4, `Expected >=4 hits for "islas", got ${hits.length}`);
   assert.ok(hits.some((h) => h.category === 'grande'));
   assert.ok(hits.some((h) => h.category === 'infantil'));
+});
+
+test('anti-troll community rejections exclude immediately for same user and globally at >=2 independent voters', () => {
+  const db = getDb();
+  const cleanup = () => {
+    db.prepare(`DELETE FROM community_rejections WHERE rejected_commission = ?`).run(
+      'Falla Rechazo Test Unit'
+    );
+  };
+  cleanup();
+
+  try {
+    const sig = {
+      dHash: 'a1b2c3d4e5f60718',
+      colorVec: Array.from({ length: 192 }, (_, i) => (i % 2 === 0 ? 0.7 : 0.3)),
+    };
+
+    const r1 = recordCommunityRejection({
+      visualSignature: sig,
+      year: 1962,
+      commission: 'Falla Rechazo Test Unit',
+      referenceImageUrl: 'https://example.com/wrong.jpg',
+      voterHash: 'user-A',
+    });
+    assert.ok(r1);
+    assert.equal(r1.rejectionsCount, 1);
+
+    // Same user sees it excluded immediately; another user does NOT yet (anti-troll!)
+    assert.equal(findCommunityRejectionsForPhoto(sig, 'user-A').length, 1);
+    assert.equal(findCommunityRejectionsForPhoto(sig, 'user-B').length, 0);
+
+    // Duplicate vote from same user does not increase count
+    const r1Dup = recordCommunityRejection({
+      visualSignature: sig,
+      year: 1962,
+      commission: 'Falla Rechazo Test Unit',
+      referenceImageUrl: 'https://example.com/wrong.jpg',
+      voterHash: 'user-A',
+    });
+    assert.equal(r1Dup?.rejectionsCount, 1);
+
+    // Second independent user promotes to global exclusion!
+    const r2 = recordCommunityRejection({
+      visualSignature: sig,
+      year: 1962,
+      commission: 'Falla Rechazo Test Unit',
+      referenceImageUrl: 'https://example.com/wrong.jpg',
+      voterHash: 'user-B',
+    });
+    assert.equal(r2?.rejectionsCount, 2);
+    assert.equal(findCommunityRejectionsForPhoto(sig, 'user-C').length, 1);
+  } finally {
+    cleanup();
+  }
 });

@@ -565,6 +565,23 @@ export function App() {
       });
   };
 
+  const handleRejectCandidate = (candidate: VisualCandidate) => {
+    if (!image || activeExample) return;
+    fetch('/api/reject-match', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        year: candidate.year,
+        commission: candidate.commission,
+        motto: candidate.motto,
+        referenceImageUrl: candidate.referenceImageUrl,
+        visualSignature: image.visualSignature,
+      }),
+    }).catch(() => {
+      // Silent background anti-troll rejection persistence
+    });
+  };
+
   const handleKeepSearching = (newlyRejected: RejectedCandidate[]) => {
     const merged = [...rejectedCandidates, ...newlyRejected].slice(0, 12);
     setRejectedCandidates(merged);
@@ -572,9 +589,24 @@ export function App() {
   };
 
   const handleSelectExample = (example: ExampleFalla) => {
-    setImage(null);
+    const proxiedUrl = `/api/image-proxy?url=${encodeURIComponent(example.photoUrl)}`;
     setErrorState(null);
     setActiveExample(example);
+    setRejectedCandidates([]);
+    setUserHint('');
+    setLastAnalyzedHint('');
+    setImage({
+      fileName: `${example.id}.jpg`,
+      mimeType: 'image/jpeg',
+      base64: '',
+      lensBase64: '',
+      previewUrl: proxiedUrl,
+      thumbDataUrl: proxiedUrl,
+      width: 640,
+      height: 480,
+      exif: null,
+      visualSignature: { dHash: '0000000000000000', colorVec: new Array(192).fill(0) },
+    });
     setResult(getExampleResult(example, language));
   };
 
@@ -706,6 +738,7 @@ export function App() {
                 onNewAnalysis={handleClearImage}
                 onForceAiReanalyze={() => void runAnalyze(true, rejectedCandidates)}
                 onConfirmCandidate={handleConfirmCandidate}
+                onRejectCandidate={handleRejectCandidate}
                 onKeepSearching={handleKeepSearching}
                 onSaveToArchive={handleSaveToArchive}
               />
