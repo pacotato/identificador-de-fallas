@@ -384,7 +384,7 @@ export function isCandidateRejected(
  * Rejects immediately if Image 2 is NOT a falla monument (e.g. Falleras posing, portraits, crowds)
  * OR if there are no concrete identical sculpted figures/elements shared by BOTH photos.
  */
-async function compareTwoFallaPhotosWithGemini(params: {
+export async function compareTwoFallaPhotosWithGemini(params: {
   apiKey: string;
   model: string;
   userImageBase64: string;

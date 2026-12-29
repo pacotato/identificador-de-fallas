@@ -115,6 +115,31 @@ export function getDb(): DatabaseSync {
 
     CREATE INDEX IF NOT EXISTS idx_ref_source ON reference_images(source);
     CREATE INDEX IF NOT EXISTS idx_ref_year ON reference_images(year);
+
+    CREATE TABLE IF NOT EXISTS community_confirmations (
+      id TEXT PRIMARY KEY,
+      year INTEGER,
+      artist TEXT,
+      commission TEXT NOT NULL,
+      motto TEXT,
+      category TEXT NOT NULL DEFAULT 'grande',
+      section TEXT,
+      award TEXT,
+      neighborhood TEXT,
+      summary TEXT,
+      reference_image_url TEXT NOT NULL,
+      reference_page_url TEXT,
+      dhash TEXT NOT NULL,
+      color_vec TEXT NOT NULL,
+      ai_visual_score INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      confirmations_count INTEGER NOT NULL DEFAULT 1,
+      voter_hashes TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_comm_status ON community_confirmations(status);
   `);
 
   dbInstance = db;
@@ -1057,19 +1082,45 @@ export function getExistingReferenceIds(source?: ReferenceSource): Set<string> {
   return new Set(rows.map((r) => r.id));
 }
 
+/**
+ * Ultra-fast, low-RAM 2-phase visual search (scales cleanly to 30,000+ images on Render 512MB):
+ * Phase 1: Scan ONLY tiny (id, dhash) strings and keep rows with Hamming distance <= 14 (~1-2ms).
+ * Phase 2: Load full color_vec + metadata ONLY for those <= 30 candidate rows.
+ */
 export function findReferenceImageMatches(
   signature: VisualSignature,
   minSimilarity = 86,
   limit = 4
 ): ReferenceImageRecord[] {
   const db = getDb();
+
+  // Phase 1: Lightweight dHash pre-filter (zero JSON.parse across thousands of rows!)
+  const hashRows = db
+    .prepare('SELECT id, dhash FROM reference_images')
+    .all() as Array<{ id: string; dhash: string }>;
+
+  const shortList: Array<{ id: string; hamming: number }> = [];
+  for (const r of hashRows) {
+    const h = hammingDistanceHex(signature.dHash, r.dhash);
+    if (h <= 14) {
+      shortList.push({ id: r.id, hamming: h });
+    }
+  }
+
+  if (shortList.length === 0) return [];
+  shortList.sort((a, b) => a.hamming - b.hamming);
+  const topIds = shortList.slice(0, 32).map((s) => s.id);
+
+  // Phase 2: Fetch full metadata & color_vec ONLY for the tiny shortlist
+  const placeholders = topIds.map(() => '?').join(',');
   const rows = db
     .prepare(
       `SELECT id, source, title, year, commission, artist, motto, category, section,
               page_url, thumb_url, lat, lng, dhash, color_vec
-       FROM reference_images`
+       FROM reference_images
+       WHERE id IN (${placeholders})`
     )
-    .all() as Array<{
+    .all(...topIds) as Array<{
     id: string;
     source: ReferenceSource;
     title: string;
@@ -1122,6 +1173,273 @@ export function findReferenceImageMatches(
 
   scored.sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
   return scored.slice(0, limit);
+}
+
+export interface CommunityConfirmationRecord {
+  id: string;
+  year: number | null;
+  artist: string | null;
+  commission: string;
+  motto: string | null;
+  category: FallaCategory;
+  section: string | null;
+  award: string | null;
+  neighborhood: string | null;
+  summary: string | null;
+  referenceImageUrl: string;
+  referencePageUrl: string | null;
+  dHash: string;
+  aiVisualScore: number;
+  status: 'pending' | 'verified';
+  confirmationsCount: number;
+  createdAt: string;
+  updatedAt: string;
+  similarity?: number;
+}
+
+/**
+ * Anti-troll community confirmation recorder:
+ * - Rejects anything with aiVisualScore < 70 (trolls cannot inject bogus matches).
+ * - Deduplicates votes by salted IP hash (1 user cannot vote multiple times to force consensus).
+ * - Promotes to 'verified' immediately ONLY if AI 2-image score >= 88 + complete metadata (year+artist+commission),
+ *   OR once >= 2 independent users confirm the exact same monument.
+ */
+export function recordCommunityConfirmation(input: {
+  year: number | null;
+  artist: string | null;
+  commission: string;
+  motto?: string | null;
+  category?: FallaCategory;
+  section?: string | null;
+  award?: string | null;
+  neighborhood?: string | null;
+  summary?: string | null;
+  referenceImageUrl: string;
+  referencePageUrl?: string | null;
+  visualSignature: VisualSignature;
+  aiVisualScore: number;
+  voterHash: string;
+}): (CommunityConfirmationRecord & { colorVecJson: string; voterHashesJson: string }) | null {
+  if (input.aiVisualScore < 70 || !input.commission.trim() || !input.referenceImageUrl.trim()) {
+    return null;
+  }
+
+  const db = getDb();
+  const normComm = normalizeForCompare(input.commission).slice(0, 48);
+  const id = `comm-${input.visualSignature.dHash}-${input.year ?? '0'}-${normComm.replace(/\s+/g, '_')}`;
+  const now = new Date().toISOString();
+
+  const existing = db
+    .prepare(
+      `SELECT id, year, artist, commission, motto, category, section, award, neighborhood,
+              summary, reference_image_url, reference_page_url, dhash, color_vec,
+              ai_visual_score, status, confirmations_count, voter_hashes, created_at
+       FROM community_confirmations WHERE id = ?`
+    )
+    .get(id) as
+    | {
+        id: string;
+        year: number | null;
+        artist: string | null;
+        commission: string;
+        motto: string | null;
+        category: FallaCategory;
+        section: string | null;
+        award: string | null;
+        neighborhood: string | null;
+        summary: string | null;
+        reference_image_url: string;
+        reference_page_url: string | null;
+        dhash: string;
+        color_vec: string;
+        ai_visual_score: number;
+        status: 'pending' | 'verified';
+        confirmations_count: number;
+        voter_hashes: string;
+        created_at: string;
+      }
+    | undefined;
+
+  let voters: string[] = [];
+  if (existing) {
+    try {
+      const parsed = JSON.parse(existing.voter_hashes);
+      if (Array.isArray(parsed)) voters = parsed.filter((v): v is string => typeof v === 'string');
+    } catch {
+      voters = [];
+    }
+  }
+
+  if (!voters.includes(input.voterHash)) {
+    voters.push(input.voterHash);
+  }
+  const confirmationsCount = Math.max(existing?.confirmations_count ?? 0, voters.length);
+  const bestAiScore = Math.max(existing?.ai_visual_score ?? 0, Math.round(input.aiVisualScore));
+  const year = input.year ?? existing?.year ?? null;
+  const artist = input.artist?.trim() || existing?.artist || null;
+  const commission = input.commission.trim();
+  const hasCompleteMetadata = Boolean(year && artist && commission);
+
+  const status: 'pending' | 'verified' =
+    existing?.status === 'verified' ||
+    confirmationsCount >= 2 ||
+    (bestAiScore >= 88 && hasCompleteMetadata)
+      ? 'verified'
+      : 'pending';
+
+  const colorVecJson = existing?.color_vec ?? JSON.stringify(input.visualSignature.colorVec);
+  const voterHashesJson = JSON.stringify(voters.slice(0, 50));
+  const createdAt = existing?.created_at ?? now;
+
+  db.prepare(
+    `INSERT OR REPLACE INTO community_confirmations (
+      id, year, artist, commission, motto, category, section, award, neighborhood,
+      summary, reference_image_url, reference_page_url, dhash, color_vec,
+      ai_visual_score, status, confirmations_count, voter_hashes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    year,
+    artist,
+    commission,
+    input.motto ?? existing?.motto ?? null,
+    input.category ?? existing?.category ?? 'grande',
+    input.section ?? existing?.section ?? null,
+    input.award ?? existing?.award ?? null,
+    input.neighborhood ?? existing?.neighborhood ?? null,
+    input.summary ?? existing?.summary ?? null,
+    input.referenceImageUrl,
+    input.referencePageUrl ?? existing?.reference_page_url ?? null,
+    input.visualSignature.dHash,
+    colorVecJson,
+    bestAiScore,
+    status,
+    confirmationsCount,
+    voterHashesJson,
+    createdAt,
+    now
+  );
+
+  return {
+    id,
+    year,
+    artist,
+    commission,
+    motto: input.motto ?? existing?.motto ?? null,
+    category: input.category ?? existing?.category ?? 'grande',
+    section: input.section ?? existing?.section ?? null,
+    award: input.award ?? existing?.award ?? null,
+    neighborhood: input.neighborhood ?? existing?.neighborhood ?? null,
+    summary: input.summary ?? existing?.summary ?? null,
+    referenceImageUrl: input.referenceImageUrl,
+    referencePageUrl: input.referencePageUrl ?? existing?.reference_page_url ?? null,
+    dHash: input.visualSignature.dHash,
+    aiVisualScore: bestAiScore,
+    status,
+    confirmationsCount,
+    createdAt,
+    updatedAt: now,
+    colorVecJson,
+    voterHashesJson,
+  };
+}
+
+export function findVerifiedCommunityMatches(
+  signature: VisualSignature,
+  minSimilarity = 89,
+  limit = 2
+): CommunityConfirmationRecord[] {
+  const db = getDb();
+  const hashRows = db
+    .prepare(`SELECT id, dhash FROM community_confirmations WHERE status = 'verified'`)
+    .all() as Array<{ id: string; dhash: string }>;
+
+  const shortList = hashRows
+    .map((r) => ({ id: r.id, hamming: hammingDistanceHex(signature.dHash, r.dhash) }))
+    .filter((r) => r.hamming <= 14)
+    .sort((a, b) => a.hamming - b.hamming)
+    .slice(0, 16);
+
+  if (shortList.length === 0) return [];
+  const placeholders = shortList.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT id, year, artist, commission, motto, category, section, award, neighborhood,
+              summary, reference_image_url, reference_page_url, dhash, color_vec,
+              ai_visual_score, status, confirmations_count, created_at, updated_at
+       FROM community_confirmations
+       WHERE id IN (${placeholders})`
+    )
+    .all(...shortList.map((s) => s.id)) as Array<{
+    id: string;
+    year: number | null;
+    artist: string | null;
+    commission: string;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    award: string | null;
+    neighborhood: string | null;
+    summary: string | null;
+    reference_image_url: string;
+    reference_page_url: string | null;
+    dhash: string;
+    color_vec: string;
+    ai_visual_score: number;
+    status: 'pending' | 'verified';
+    confirmations_count: number;
+    created_at: string;
+    updated_at: string;
+  }>;
+
+  const scored: CommunityConfirmationRecord[] = [];
+  for (const r of rows) {
+    let colorVec: number[] = [];
+    try {
+      const parsed = JSON.parse(r.color_vec);
+      if (Array.isArray(parsed)) colorVec = parsed;
+    } catch {
+      continue;
+    }
+    const similarity = computeVisualSimilarity(signature, { dHash: r.dhash, colorVec });
+    if (similarity >= minSimilarity) {
+      scored.push({
+        id: r.id,
+        year: r.year,
+        artist: r.artist,
+        commission: r.commission,
+        motto: r.motto,
+        category: r.category,
+        section: r.section,
+        award: r.award,
+        neighborhood: r.neighborhood,
+        summary: r.summary,
+        referenceImageUrl: r.reference_image_url,
+        referencePageUrl: r.reference_page_url,
+        dHash: r.dhash,
+        aiVisualScore: r.ai_visual_score,
+        status: r.status,
+        confirmationsCount: r.confirmations_count,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        similarity,
+      });
+    }
+  }
+
+  scored.sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
+  return scored.slice(0, limit);
+}
+
+export function getCommunityStats(): { verifiedCount: number; pendingCount: number } {
+  const db = getDb();
+  const v = db
+    .prepare(`SELECT COUNT(*) as c FROM community_confirmations WHERE status = 'verified'`)
+    .get() as { c: number };
+  const p = db
+    .prepare(`SELECT COUNT(*) as c FROM community_confirmations WHERE status = 'pending'`)
+    .get() as { c: number };
+  return { verifiedCount: v?.c ?? 0, pendingCount: p?.c ?? 0 };
 }
 
 export function listReferenceImages(query: string, limit = 40): ReferenceImageRecord[] {

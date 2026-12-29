@@ -340,6 +340,37 @@ export function App() {
       return updated;
     });
 
+    // Record anti-troll server-verified community confirmation (grows cloud catalog organically!)
+    if (image && candidate.commission && candidate.referenceImageUrl) {
+      const confirmHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (activeKeyInBrowser) {
+        confirmHeaders['X-API-Key'] = activeKeyInBrowser;
+      }
+      fetch('/api/confirm-match', {
+        method: 'POST',
+        headers: confirmHeaders,
+        body: JSON.stringify({
+          year: candidate.year,
+          artist: candidate.artist,
+          commission: candidate.commission,
+          motto: candidate.motto,
+          category: candidate.category,
+          section: candidate.section,
+          award: candidate.award,
+          neighborhood: candidate.neighborhood,
+          summary: candidate.summary,
+          referenceImageUrl: candidate.referenceImageUrl,
+          referencePageUrl: candidate.referencePageUrl ?? null,
+          visualSignature: image.visualSignature,
+          userImageBase64: image.lensBase64 || image.base64,
+          userMimeType: image.mimeType,
+          language,
+        }),
+      }).catch(() => {
+        // Silent background community learning
+      });
+    }
+
     // Fetch & visually filter additional full-size photos of THIS exact falla
     setGalleryLoading(true);
     const headers: Record<string, string> = {

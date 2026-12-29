@@ -208,20 +208,27 @@ function inferCommissionFromTitle(
 }
 
 async function fetchImageBuffer(url: string): Promise<Buffer | null> {
-  try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': USER_AGENT },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') ?? '';
-    if (!contentType.startsWith('image/')) return null;
-    const arr = await res.arrayBuffer();
-    if (arr.byteLength < 800) return null;
-    return Buffer.from(arr);
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (res.status === 429 && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.startsWith('image/')) return null;
+      const arr = await res.arrayBuffer();
+      if (arr.byteLength < 800) return null;
+      return Buffer.from(arr);
+    } catch {
+      return null;
+    }
   }
+  return null;
 }
 
 async function runWithConcurrency<T>(
@@ -712,6 +719,185 @@ export async function indexFlickrFallas(maxNewImages = 150): Promise<{
 
     const stats = getDatabaseStats();
     progress.lastMessage = `Flickr indexado: +${progress.added} fotografías nuevas (total referencias: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+interface FlickrRestPhoto {
+  id: string;
+  owner: string;
+  title?: string;
+  url_m?: string;
+  url_n?: string;
+  datetaken?: string;
+  tags?: string;
+  latitude?: string | number;
+  longitude?: string | number;
+  description?: { _content?: string };
+}
+
+/**
+ * Full official Flickr API indexer (requires free non-commercial FLICKR_API_KEY):
+ * Paginates across València geo-bounded Fallas photos from 2005–2026, extracting GPS coordinates
+ * to auto-link each photo to its exact official Open Data València commission!
+ * Only stores lightweight visual signatures + URLs + metadata (never downloads/saves image files).
+ */
+export async function indexFlickrWithApiKey(
+  apiKey: string,
+  maxNewImages = 2000
+): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('flickr');
+  const clampedLimit = Math.max(20, Math.min(4000, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'flickr',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Consultando API oficial de Flickr (fotos geolocalizadas de Fallas de València)…',
+  };
+
+  try {
+    interface FlickrApiCandidate {
+      id: string;
+      title: string;
+      year: number | null;
+      commission: string | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+      lat: number | null;
+      lng: number | null;
+    }
+
+    const candidates: FlickrApiCandidate[] = [];
+    const seenIds = new Set<string>(existingIds);
+
+    // Search Fallas photos year-by-year inside València bounding box (-0.43,39.43,-0.32,39.51)
+    const years = Array.from({ length: 22 }, (_, i) => 2026 - i); // 2026..2005
+    for (const yr of years) {
+      if (candidates.length >= clampedLimit) break;
+      for (let page = 1; page <= 4; page++) {
+        if (candidates.length >= clampedLimit) break;
+        const url = new URL('https://api.flickr.com/services/rest/');
+        url.searchParams.set('method', 'flickr.photos.search');
+        url.searchParams.set('api_key', apiKey);
+        url.searchParams.set('format', 'json');
+        url.searchParams.set('nojsoncallback', '1');
+        url.searchParams.set('text', 'falla valencia');
+        url.searchParams.set('bbox', '-0.43,39.43,-0.32,39.51');
+        url.searchParams.set('min_taken_date', `${yr}-03-10`);
+        url.searchParams.set('max_taken_date', `${yr}-03-21`);
+        url.searchParams.set('content_type', '1');
+        url.searchParams.set('media', 'photos');
+        url.searchParams.set('sort', 'relevance');
+        url.searchParams.set('per_page', '100');
+        url.searchParams.set('page', String(page));
+        url.searchParams.set('extras', 'url_m,url_n,date_taken,geo,tags,description');
+
+        try {
+          const res = await fetch(url.toString(), {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!res.ok) break;
+          const json = (await res.json()) as {
+            stat?: string;
+            photos?: { pages?: number; photo?: FlickrRestPhoto[] };
+          };
+          if (json.stat !== 'ok' || !json.photos?.photo?.length) break;
+
+          for (const ph of json.photos.photo) {
+            if (candidates.length >= clampedLimit) break;
+            const thumbUrl = ph.url_n || ph.url_m;
+            if (!ph.id || !ph.owner || !thumbUrl) continue;
+
+            const id = `flickr-${ph.id}`;
+            if (seenIds.has(id)) continue;
+
+            const title = (ph.title ?? '').trim() || `Falla de València ${yr}`;
+            const desc = stripHtml(ph.description?._content);
+            const allText = `${title} ${desc} ${ph.tags ?? ''}`;
+            if (SKIP_TITLE_PATTERNS.some((re) => re.test(allText))) continue;
+
+            const rawLat = Number(ph.latitude);
+            const rawLng = Number(ph.longitude);
+            const lat = Number.isFinite(rawLat) && rawLat > 39 && rawLat < 40 ? rawLat : null;
+            const lng = Number.isFinite(rawLng) && rawLng > -1 && rawLng < 0 ? rawLng : null;
+
+            const year = extractYearFromText(ph.datetaken ?? '') ?? extractYearFromText(title) ?? yr;
+            const commission = inferCommissionFromTitle(title, `${desc} ${ph.tags ?? ''}`, null, lat, lng);
+
+            seenIds.add(id);
+            candidates.push({
+              id,
+              title,
+              year,
+              commission,
+              category: detectCategoryFromText(allText),
+              pageUrl: `https://www.flickr.com/photos/${ph.owner}/${ph.id}/`,
+              thumbUrl,
+              lat,
+              lng,
+            });
+          }
+
+          if (page >= (json.photos.pages ?? 1)) break;
+        } catch {
+          break;
+        }
+      }
+    }
+
+    progress.total = candidates.length;
+    progress.lastMessage = `Calculando firmas visuales de ${candidates.length} fotos geolocalizadas de Flickr…`;
+
+    await runWithConcurrency(
+      candidates,
+      6,
+      async (item) => {
+        progress.processed += 1;
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'flickr',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: null,
+            motto: null,
+            category: item.category,
+            section: null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: item.lat,
+            lng: item.lng,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // Ignore undecodable image
+        }
+      },
+      40
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Flickr API indexado: +${progress.added} fotografías nuevas (total referencias: ${stats.referenceTotal}).`;
     return { stats, added: progress.added, processed: progress.processed };
   } finally {
     progress.running = false;

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import sharp from 'sharp';
 import express from 'express';
 import fs from 'node:fs';
@@ -12,19 +13,28 @@ import {
   syncWikipediaHistoricalCatalog,
 } from './catalog-indexer.js';
 import {
+  initTursoAndPullIntoLocalDb,
+  isTursoConfigured,
+  pushCommunityConfirmationToTurso,
+} from './cloud-store.js';
+import {
   deleteArchivedFalla,
   findNearbyOfficialFallas,
   findReferenceImageMatches,
+  findVerifiedCommunityMatches,
   findVisualArchiveMatches,
+  getCommunityStats,
   getDatabaseStats,
   listArchivedFallas,
   listReferenceImages,
   loadSeedSnapshotIfEmpty,
+  recordCommunityConfirmation,
   saveArchivedFalla,
   searchCatalogByKeywords,
   searchHistoricalFallas,
   searchOfficialCatalog,
   syncValenciaOpenData,
+  type CommunityConfirmationRecord,
 } from './db.js';
 import {
   fetchReferenceImageAsBase64,
@@ -34,6 +44,7 @@ import {
   searchWithSerpApiLens,
 } from './lens.js';
 import {
+  compareTwoFallaPhotosWithGemini,
   filterGalleryPhotosVisuallyWithGemini,
   identifyWithGemini,
   isCandidateRejected,
@@ -401,7 +412,12 @@ function buildLocalGpsFallbackIdentification(
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'identificador-de-fallas' });
+  res.json({
+    ok: true,
+    service: 'identificador-de-fallas',
+    cloudPersistence: isTursoConfigured(),
+    community: getCommunityStats(),
+  });
 });
 
 // Safe image proxy for side-by-side reference photos (prevents hotlink/Referer blocking)
@@ -440,6 +456,126 @@ app.get('/api/image-proxy', async (req, res) => {
     res.send(buf);
   } catch {
     res.status(504).send('Image fetch timeout');
+  }
+});
+
+// Anti-troll community learning endpoint:
+// Re-verifies visual authenticity with Gemini (blind 2-image check), deduplicates voters by salted IP hash,
+// and saves to local SQLite + Turso cloud (if configured) so the app improves organically with real confirmations!
+app.post('/api/confirm-match', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    year?: number | null;
+    artist?: string | null;
+    commission?: string;
+    motto?: string | null;
+    category?: FallaCategory;
+    section?: string | null;
+    award?: string | null;
+    neighborhood?: string | null;
+    summary?: string | null;
+    referenceImageUrl?: string;
+    referencePageUrl?: string | null;
+    visualSignature?: VisualSignature;
+    userImageBase64?: string;
+    userMimeType?: string;
+    language?: Language;
+  };
+
+  if (
+    !body.commission?.trim() ||
+    !body.referenceImageUrl?.trim() ||
+    !isSafePublicImageUrl(body.referenceImageUrl) ||
+    !isValidVisualSignature(body.visualSignature) ||
+    typeof body.userImageBase64 !== 'string' ||
+    body.userImageBase64.length < 100
+  ) {
+    res.status(400).json({ saved: false, reason: 'INVALID_PAYLOAD' });
+    return;
+  }
+
+  const geminiApiKey = req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim();
+  if (!geminiApiKey) {
+    res.json({ saved: false, reason: 'NO_AI_VERIFIER' });
+    return;
+  }
+
+  try {
+    // Server-side blind 2-image anti-troll verification (NEVER trust client-supplied scores!)
+    const refBase64 = await fetchReferenceImageAsBase64(body.referenceImageUrl, 480);
+    if (!refBase64) {
+      res.json({ saved: false, reason: 'REF_UNAVAILABLE' });
+      return;
+    }
+
+    const cleanUserB64 = body.userImageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    let userCheckB64 = cleanUserB64;
+    if (cleanUserB64.length > 160_000) {
+      const shrunk = await sharp(Buffer.from(cleanUserB64, 'base64'))
+        .rotate()
+        .resize(480, 480, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 78 })
+        .toBuffer();
+      userCheckB64 = shrunk.toString('base64');
+    }
+
+    const cmp = await compareTwoFallaPhotosWithGemini({
+      apiKey: geminiApiKey,
+      model: process.env.GEMINI_MODEL?.trim() || GEMINI_MODELS[0],
+      userImageBase64: userCheckB64,
+      userMimeType: 'image/jpeg',
+      candidateImageBase64: refBase64,
+      language: body.language ?? 'es',
+    });
+
+    if (!cmp || !cmp.image2IsMonument || cmp.verdict === 'different_monument' || cmp.score < 70) {
+      res.json({ saved: false, reason: 'FAILED_AI_VERIFICATION', aiScore: cmp?.score ?? 0 });
+      return;
+    }
+
+    const salt = process.env.TURSO_AUTH_TOKEN?.slice(0, 12) || 'identificador-de-fallas-v1';
+    const voterHash = crypto
+      .createHash('sha256')
+      .update(`${salt}:${req.ip || 'local'}`)
+      .digest('hex')
+      .slice(0, 20);
+
+    const saved = recordCommunityConfirmation({
+      year:
+        typeof body.year === 'number' && Number.isInteger(body.year) && body.year >= 1850 && body.year <= 2100
+          ? body.year
+          : null,
+      artist: body.artist?.trim() || null,
+      commission: body.commission.trim(),
+      motto: body.motto?.trim() || null,
+      category: body.category ?? 'grande',
+      section: body.section?.trim() || null,
+      award: body.award?.trim() || null,
+      neighborhood: body.neighborhood?.trim() || null,
+      summary: body.summary?.trim() || null,
+      referenceImageUrl: body.referenceImageUrl.trim(),
+      referencePageUrl: body.referencePageUrl?.trim() || null,
+      visualSignature: body.visualSignature,
+      aiVisualScore: cmp.score,
+      voterHash,
+    });
+
+    if (!saved) {
+      res.json({ saved: false, reason: 'REJECTED' });
+      return;
+    }
+
+    // Sync asynchronously to Turso cloud (if configured) so confirmations survive Render restarts!
+    void pushCommunityConfirmationToTurso(saved);
+
+    res.json({
+      saved: true,
+      status: saved.status,
+      confirmationsCount: saved.confirmationsCount,
+      aiScore: saved.aiVisualScore,
+      cloudSynced: isTursoConfigured(),
+    });
+  } catch {
+    res.json({ saved: false, reason: 'ERROR' });
   }
 });
 
@@ -854,6 +990,98 @@ app.post('/api/identify', async (req, res) => {
       }
       partialArchiveMatches = visualMatches;
 
+      // Check verified community confirmations (anti-troll verified matches synced from Turso/SQLite!)
+      const commMatches = findVerifiedCommunityMatches(body.visualSignature, 90, 2).filter(
+        (m) =>
+          !isCandidateRejected(
+            { year: m.year, commission: m.commission, motto: m.motto, referenceImageUrl: m.referenceImageUrl },
+            rejectedCandidates
+          )
+      );
+      if (!body.skipLocalMatch && !hasRejections && commMatches.length > 0) {
+        const best: CommunityConfirmationRecord = commMatches[0];
+        const copy = localMatchText(language);
+        const sim = best.similarity ?? 92;
+        res.json({
+          isFalla: true,
+          year: best.year,
+          artist: best.artist,
+          commission: best.commission,
+          motto: best.motto,
+          category: best.category,
+          section: best.section,
+          award: best.award,
+          neighborhood: best.neighborhood,
+          confidence: 'alta',
+          confidenceScore: Math.min(99, Math.max(sim, best.aiVisualScore)),
+          fieldCertainty: {
+            year: best.year ? 'confirmado' : 'desconocido',
+            artist: best.artist ? 'confirmado' : 'desconocido',
+            commission: 'confirmado',
+          },
+          uncertainNotice: null,
+          catalogCrossCheck: null,
+          visualClues: [copy.archiveClue(sim)],
+          summary: best.summary || copy.archiveSummary(sim),
+          alternatives: [],
+          sources: best.referencePageUrl
+            ? [{ title: `${best.commission} (${best.year ?? ''})`, url: best.referencePageUrl }]
+            : [],
+          visualCandidates: [
+            {
+              id: `community-${best.id}`,
+              referenceImageUrl: best.referenceImageUrl,
+              referencePageUrl: best.referencePageUrl,
+              referenceSourceLabel: 'Comunidad verificada',
+              year: best.year,
+              artist: best.artist,
+              commission: best.commission,
+              motto: best.motto,
+              category: best.category,
+              section: best.section,
+              award: best.award,
+              neighborhood: best.neighborhood,
+              summary: best.summary || copy.archiveSummary(sim),
+              visualClues: [copy.archiveClue(sim)],
+              visualMatchVerdict: 'same_monument',
+              visualMatchScore: Math.max(sim, best.aiVisualScore),
+              fieldCertainty: {
+                year: best.year ? 'confirmado' : 'desconocido',
+                artist: best.artist ? 'confirmado' : 'desconocido',
+                commission: 'confirmado',
+              },
+              verifiedGallery: [
+                {
+                  imageUrl: best.referenceImageUrl,
+                  fullImageUrl: best.referenceImageUrl,
+                  pageUrl: best.referencePageUrl,
+                  title: [best.commission, best.year].filter(Boolean).join(' · '),
+                  sourceLabel: 'Comunidad verificada',
+                  isSketch: false,
+                },
+              ],
+            },
+          ],
+          requiresVisualConfirmation: true,
+          diagnostics: {
+            lensStatus: 'skipped',
+            lensMatchesCount: 0,
+            lensSpecialistCount: 0,
+            lensEnrichedPages: 0,
+            geminiSearchUsed: false,
+            localImagesChecked,
+            gpsNearbyCount: nearbyCommissions.length,
+            historicalChecked: true,
+          },
+          matchSource: 'local_archive',
+          providerUsed: 'local',
+          modelUsed: 'Verified Community Cache',
+          searchGrounded: false,
+          analyzedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
       referenceMatches = findReferenceImageMatches(body.visualSignature, 86, 4).filter(
         (m) =>
           !isCandidateRejected(
@@ -1142,6 +1370,21 @@ if (initialStats.historicalCount === 0) {
       );
     });
 }
+
+// Pull persisted verified community confirmations from Turso cloud (if configured)
+initTursoAndPullIntoLocalDb()
+  .then((res) => {
+    if (res.enabled) {
+      console.log(
+        `[Identificador de Fallas Turso] Persistencia en la nube activa (${res.pulledConfirmations} confirmaciones cargadas).`
+      );
+    }
+  })
+  .catch((err) => {
+    console.warn(
+      `[Identificador de Fallas Turso] Aviso: ${err instanceof Error ? err.message : String(err)}`
+    );
+  });
 
 app.listen(PORT, () => {
   console.log(`[Identificador de Fallas API] Servidor escuchando en http://localhost:${PORT}`);
