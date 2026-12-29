@@ -347,6 +347,13 @@ async function fetchWikimediaCategoryQueue(): Promise<CategoryTarget[]> {
     queue.push(...list);
   }
 
+  // Also include root & special-section categories
+  queue.push(
+    { title: 'Category:Falles_de_València', year: null, commissionHint: null },
+    { title: 'Category:Falles_de_València_de_secció_especial', year: null, commissionHint: null },
+    { title: 'Category:Falles_de_València_by_commission', year: null, commissionHint: null }
+  );
+
   // Also include Falles de València by district & their commission subcategories!
   const districtCats = await fetchSubcategories('Category:Falles_de_València_by_district', 40);
   for (const dc of districtCats) {
@@ -362,7 +369,14 @@ async function fetchWikimediaCategoryQueue(): Promise<CategoryTarget[]> {
     }
   }
 
-  return queue;
+  // Deduplicate categories by title
+  const seenCats = new Set<string>();
+  return queue.filter((c) => {
+    const key = c.title.toLowerCase();
+    if (seenCats.has(key)) return false;
+    seenCats.add(key);
+    return true;
+  });
 }
 
 export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
@@ -375,7 +389,7 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
   }
 
   const existingIds = getExistingReferenceIds('wikimedia');
-  const clampedLimit = Math.max(10, Math.min(2500, maxNewImages));
+  const clampedLimit = Math.max(10, Math.min(5000, maxNewImages));
 
   progress = {
     running: true,
@@ -408,73 +422,93 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
     for (const cat of categories) {
       if (candidates.length >= clampedLimit) break;
 
-      const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
-      apiUrl.searchParams.set('action', 'query');
-      apiUrl.searchParams.set('generator', 'categorymembers');
-      apiUrl.searchParams.set('gcmtitle', cat.title);
-      apiUrl.searchParams.set('gcmtype', 'file');
-      apiUrl.searchParams.set('gcmlimit', '50');
-      apiUrl.searchParams.set('prop', 'imageinfo');
-      apiUrl.searchParams.set('iiprop', 'url|mime|extmetadata');
-      apiUrl.searchParams.set('iiurlwidth', '256');
-      apiUrl.searchParams.set('format', 'json');
-
-      let pages: WikimediaPage[] = [];
-      try {
-        const res = await fetch(apiUrl.toString(), {
-          headers: { 'User-Agent': USER_AGENT },
-          signal: AbortSignal.timeout(12000),
-        });
-        if (!res.ok) continue;
-        const data = (await res.json()) as { query?: { pages?: Record<string, WikimediaPage> } };
-        pages = Object.values(data.query?.pages ?? {});
-      } catch {
-        continue;
-      }
-
-      for (const page of pages) {
+      let gcmcontinue: string | undefined;
+      for (let pageIdx = 0; pageIdx < 6; pageIdx++) {
         if (candidates.length >= clampedLimit) break;
-        const title = page.title?.trim();
-        const ii = page.imageinfo?.[0];
-        if (!title || !ii?.thumburl || !ii?.descriptionurl) continue;
-        if (!ii.mime || !/^image\/(jpeg|png|webp)$/i.test(ii.mime)) continue;
 
-        const id = `wm-${page.pageid ?? title}`;
-        if (seenIds.has(id)) continue;
+        const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
+        apiUrl.searchParams.set('action', 'query');
+        apiUrl.searchParams.set('generator', 'categorymembers');
+        apiUrl.searchParams.set('gcmtitle', cat.title);
+        apiUrl.searchParams.set('gcmtype', 'file');
+        apiUrl.searchParams.set('gcmlimit', '50');
+        if (gcmcontinue) apiUrl.searchParams.set('gcmcontinue', gcmcontinue);
+        apiUrl.searchParams.set('prop', 'imageinfo');
+        apiUrl.searchParams.set('iiprop', 'url|mime|extmetadata');
+        apiUrl.searchParams.set('iiurlwidth', '256');
+        apiUrl.searchParams.set('format', 'json');
 
-        const desc = stripHtml(ii.extmetadata?.ImageDescription?.value);
-        const combined = `${cat.title} ${title} ${desc}`;
-        if (SKIP_TITLE_PATTERNS.some((re) => re.test(combined))) continue;
+        let pages: WikimediaPage[] = [];
+        let nextContinue: string | undefined;
+        try {
+          const res = await fetch(apiUrl.toString(), {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (res.status === 429) {
+            await new Promise((r) => setTimeout(r, 2500));
+            break;
+          }
+          if (!res.ok) break;
+          const data = (await res.json()) as {
+            continue?: { gcmcontinue?: string };
+            query?: { pages?: Record<string, WikimediaPage> };
+          };
+          pages = Object.values(data.query?.pages ?? {});
+          nextContinue = data.continue?.gcmcontinue;
+        } catch {
+          break;
+        }
 
-        const rawLat = Number(ii.extmetadata?.GPSLatitude?.value);
-        const rawLng = Number(ii.extmetadata?.GPSLongitude?.value);
-        const lat = Number.isFinite(rawLat) && rawLat > 38 && rawLat < 41 ? rawLat : null;
-        const lng = Number.isFinite(rawLng) && rawLng > -2 && rawLng < 1 ? rawLng : null;
+        for (const page of pages) {
+          if (candidates.length >= clampedLimit) break;
+          const title = page.title?.trim();
+          const ii = page.imageinfo?.[0];
+          if (!title || !ii?.thumburl || !ii?.descriptionurl) continue;
+          if (!ii.mime || !/^image\/(jpeg|png|webp)$/i.test(ii.mime)) continue;
 
-        const dateYear = extractYearFromText(ii.extmetadata?.DateTimeOriginal?.value ?? '');
-        const year = cat.year ?? extractYearFromText(title) ?? dateYear;
-        const commission = inferCommissionFromTitle(
-          title,
-          desc,
-          cat.commissionHint,
-          lat,
-          lng
-        );
-        const cleanTitle = title.replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '');
+          const id = `wm-${page.pageid ?? title}`;
+          if (seenIds.has(id)) continue;
 
-        seenIds.add(id);
-        candidates.push({
-          id,
-          title: cleanTitle,
-          year,
-          commission,
-          category: detectCategoryFromText(combined),
-          pageUrl: ii.descriptionurl,
-          thumbUrl: ii.thumburl,
-          lat,
-          lng,
-        });
+          const desc = stripHtml(ii.extmetadata?.ImageDescription?.value);
+          const combined = `${cat.title} ${title} ${desc}`;
+          if (SKIP_TITLE_PATTERNS.some((re) => re.test(combined))) continue;
+
+          const rawLat = Number(ii.extmetadata?.GPSLatitude?.value);
+          const rawLng = Number(ii.extmetadata?.GPSLongitude?.value);
+          const lat = Number.isFinite(rawLat) && rawLat > 38 && rawLat < 41 ? rawLat : null;
+          const lng = Number.isFinite(rawLng) && rawLng > -2 && rawLng < 1 ? rawLng : null;
+
+          const dateYear = extractYearFromText(ii.extmetadata?.DateTimeOriginal?.value ?? '');
+          const year = cat.year ?? extractYearFromText(title) ?? dateYear;
+          const commission = inferCommissionFromTitle(
+            title,
+            desc,
+            cat.commissionHint,
+            lat,
+            lng
+          );
+          const cleanTitle = title.replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '');
+
+          seenIds.add(id);
+          candidates.push({
+            id,
+            title: cleanTitle,
+            year,
+            commission,
+            category: detectCategoryFromText(combined),
+            pageUrl: ii.descriptionurl,
+            thumbUrl: ii.thumburl,
+            lat,
+            lng,
+          });
+        }
+
+        if (!nextContinue) break;
+        gcmcontinue = nextContinue;
+        await new Promise((r) => setTimeout(r, 70));
       }
+      await new Promise((r) => setTimeout(r, 40));
     }
 
     progress.total = candidates.length;
@@ -482,7 +516,7 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
 
     await runWithConcurrency(
       candidates,
-      4,
+      3,
       async (item) => {
         const buf = await fetchImageBuffer(item.thumbUrl);
         progress.processed += 1;
@@ -510,7 +544,7 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
           // Skip undecodable thumbnails
         }
       },
-      120
+      220
     );
 
     const stats = getDatabaseStats();
@@ -1086,6 +1120,172 @@ export async function syncWikipediaHistoricalCatalog(): Promise<{
     }
   } catch {
     // Keep Spanish Wikipedia records if ca.wikipedia is transiently unavailable
+  }
+
+  // 4) Valencian Wikipedia: Ninot Indultat (Grande & Infantil, 1934–2026)
+  try {
+    const ninotUrl =
+      'https://ca.wikipedia.org/w/api.php?action=parse&page=Ninot_indultat&prop=wikitext&format=json';
+    const res = await fetch(ninotUrl, {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { parse?: { wikitext?: { '*'?: string } } };
+      const wt = json.parse?.wikitext?.['*'] ?? '';
+      const infSplit = wt.split(/==\s*[^=]*infantil[^=]*==/i);
+
+      const parseNinotPart = (part: string, category: FallaCategory) => {
+        for (const cells of parseWikiTableRows(part)) {
+          const year = extractYearFromText(cells[0] ?? '');
+          const motto = cells[1] && cells[1].length >= 2 ? cells[1] : null;
+          const artist = cells[2] && cells[2].length >= 3 ? cells[2] : null;
+          const commission = cells[3] && cells[3].length >= 3 ? cells[3] : '';
+          if (!year || !commission || /suspendid|no hi hagu/i.test(commission)) continue;
+          const id = `cawiki-ninot-${category}-${year}-${commission.toLowerCase().slice(0, 18)}`;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          records.push({
+            id,
+            year,
+            commission,
+            artist,
+            motto,
+            category,
+            section: null,
+            award:
+              category === 'infantil'
+                ? `Ninot Indultat Infantil ${year}`
+                : `Ninot Indultat ${year}`,
+            sourceUrl: 'https://ca.wikipedia.org/wiki/Ninot_indultat',
+          });
+        }
+      };
+
+      parseNinotPart(infSplit[0] ?? '', 'grande');
+      if (infSplit[1]) parseNinotPart(infSplit[1], 'infantil');
+    }
+  } catch {
+    // Continue with Open Data historical archives
+  }
+
+  // 5) Official Open Data València historical archives (CC-BY 4.0) from prior years (2022, 2024, 2025)
+  interface OpenDataArchiveSource {
+    year: number;
+    category: FallaCategory;
+    url: string;
+    sourcePage: string;
+    kind: 'array' | 'ckan' | 'geojson';
+  }
+
+  const openDataArchives: OpenDataArchiveSource[] = [
+    {
+      year: 2025,
+      category: 'grande',
+      url: 'https://raw.githubusercontent.com/danrodgue/FallApp/main/07.datos/raw/falles-fallas.json',
+      sourcePage: 'https://valencia.opendatasoft.com/explore/dataset/falles-fallas/',
+      kind: 'array',
+    },
+    {
+      year: 2024,
+      category: 'grande',
+      url: 'https://raw.githubusercontent.com/ramonpardomonterde/pabloseequivoca/main/prueba/prueba/fallas_adultas.json',
+      sourcePage: 'https://valencia.opendatasoft.com/explore/dataset/falles-fallas/',
+      kind: 'ckan',
+    },
+    {
+      year: 2024,
+      category: 'infantil',
+      url: 'https://raw.githubusercontent.com/ramonpardomonterde/pabloseequivoca/main/prueba/prueba/fallas_infantiles.json',
+      sourcePage:
+        'https://valencia.opendatasoft.com/explore/dataset/falles-infantils-fallas-infantiles/',
+      kind: 'ckan',
+    },
+    {
+      year: 2022,
+      category: 'grande',
+      url: 'https://raw.githubusercontent.com/ElliotLuque/exercise-2-javascript/master/resources/fallas.json',
+      sourcePage: 'https://valencia.opendatasoft.com/explore/dataset/falles-fallas/',
+      kind: 'geojson',
+    },
+  ];
+
+  const cleanArchiveField = (val: unknown): string | null => {
+    if (typeof val !== 'string') return null;
+    const s = val.replace(/\s+/g, ' ').trim();
+    if (!s || s === '-' || /^no hay$/i.test(s) || /^null$/i.test(s) || /^sin /i.test(s)) {
+      return null;
+    }
+    return s;
+  };
+
+  for (const src of openDataArchives) {
+    try {
+      const res = await fetch(src.url, {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const rawJson = (await res.json()) as unknown;
+
+      let rows: Array<Record<string, unknown>> = [];
+      if (src.kind === 'array' && Array.isArray(rawJson)) {
+        rows = rawJson as Array<Record<string, unknown>>;
+      } else if (src.kind === 'ckan' && rawJson && typeof rawJson === 'object') {
+        const ckan = rawJson as { result?: { records?: Array<Record<string, unknown>> } };
+        rows = Array.isArray(ckan.result?.records) ? ckan.result.records : [];
+      } else if (src.kind === 'geojson' && rawJson && typeof rawJson === 'object') {
+        const gj = rawJson as { features?: Array<{ properties?: Record<string, unknown> }> };
+        rows = (gj.features ?? [])
+          .map((f) => f.properties ?? {})
+          .filter((p) => Object.keys(p).length > 0);
+      }
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const commission = cleanArchiveField(row.nombre);
+        if (!commission) continue;
+
+        const artist = cleanArchiveField(row.artista);
+        const motto = cleanArchiveField(row.lema);
+        const section = cleanArchiveField(row.seccion);
+        if (!artist && !motto) continue;
+
+        const boceto = cleanArchiveField(row.boceto);
+        const yearFromBoceto = boceto ? extractYearFromText(boceto) : null;
+        const year = yearFromBoceto ?? src.year;
+
+        const rawAward = cleanArchiveField(row.Premio ?? row.premio);
+        let award: string | null = null;
+        if (rawAward && /^\d{1,2}$/.test(rawAward)) {
+          award = section
+            ? `${rawAward}º Premio Sección ${section} ${year}`
+            : `${rawAward}º Premio ${year}`;
+        }
+
+        const censo =
+          typeof row.id_falla === 'number' && Number.isFinite(row.id_falla)
+            ? String(row.id_falla)
+            : `idx${i}`;
+        const id = `odv-${year}-${src.category}-${censo}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+
+        records.push({
+          id,
+          year,
+          commission,
+          artist,
+          motto,
+          category: src.category,
+          section,
+          award,
+          sourceUrl: src.sourcePage,
+        });
+      }
+    } catch {
+      // Skip unavailable archive source without failing the rest
+    }
   }
 
   if (records.length === 0) {

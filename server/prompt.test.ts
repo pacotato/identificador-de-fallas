@@ -10,6 +10,7 @@ import {
   computeVisualSimilarity,
   findReferencePhotoByMetadata,
   findVerifiedCommunityMatches,
+  getDb,
   loadSeedSnapshotIfEmpty,
   recordCommunityConfirmation,
   searchCatalogByKeywords,
@@ -477,64 +478,76 @@ test('isFallaRelevantMatch rejects Falleras Mayores / indumentaria / event portr
 });
 
 test('anti-troll community confirmations reject low AI scores, deduplicate IP votes, and promote at consensus', () => {
-  const sig = {
-    dHash: '0f0f0f0f12345678',
-    colorVec: Array.from({ length: 192 }, (_, i) => (i % 3 === 0 ? 0.8 : 0.2)),
+  const db = getDb();
+  const cleanup = () => {
+    db.prepare(`DELETE FROM community_confirmations WHERE commission = ?`).run(
+      'Falla Consenso Test Unit'
+    );
   };
+  cleanup();
 
-  // 1) Low AI score (<70) MUST be rejected (anti-troll!)
-  const blocked = recordCommunityConfirmation({
-    year: 2024,
-    artist: 'Troll Artist',
-    commission: 'Falla Inventada Test',
-    referenceImageUrl: 'https://example.com/fake.jpg',
-    visualSignature: sig,
-    aiVisualScore: 45,
-    voterHash: 'voter-troll-1',
-  });
-  assert.equal(blocked, null);
+  try {
+    const sig = {
+      dHash: '0f0f0f0f12345678',
+      colorVec: Array.from({ length: 192 }, (_, i) => (i % 3 === 0 ? 0.8 : 0.2)),
+    };
 
-  // 2) Medium AI score (76) stays 'pending' on 1st vote, even if same IP votes twice!
-  const firstVote = recordCommunityConfirmation({
-    year: 2022,
-    artist: null,
-    commission: 'Falla Consenso Test Unit',
-    referenceImageUrl: 'https://example.com/consenso.jpg',
-    visualSignature: sig,
-    aiVisualScore: 76,
-    voterHash: 'voter-ip-A',
-  });
-  assert.ok(firstVote);
-  assert.equal(firstVote.status, 'pending');
-  assert.equal(firstVote.confirmationsCount, 1);
+    // 1) Low AI score (<70) MUST be rejected (anti-troll!)
+    const blocked = recordCommunityConfirmation({
+      year: 2024,
+      artist: 'Troll Artist',
+      commission: 'Falla Inventada Test',
+      referenceImageUrl: 'https://example.com/fake.jpg',
+      visualSignature: sig,
+      aiVisualScore: 45,
+      voterHash: 'voter-troll-1',
+    });
+    assert.equal(blocked, null);
 
-  const duplicateVoteSameIp = recordCommunityConfirmation({
-    year: 2022,
-    artist: null,
-    commission: 'Falla Consenso Test Unit',
-    referenceImageUrl: 'https://example.com/consenso.jpg',
-    visualSignature: sig,
-    aiVisualScore: 76,
-    voterHash: 'voter-ip-A',
-  });
-  assert.ok(duplicateVoteSameIp);
-  assert.equal(duplicateVoteSameIp.status, 'pending');
-  assert.equal(duplicateVoteSameIp.confirmationsCount, 1);
+    // 2) Medium AI score (76) stays 'pending' on 1st vote, even if same IP votes twice!
+    const firstVote = recordCommunityConfirmation({
+      year: 2022,
+      artist: null,
+      commission: 'Falla Consenso Test Unit',
+      referenceImageUrl: 'https://example.com/consenso.jpg',
+      visualSignature: sig,
+      aiVisualScore: 76,
+      voterHash: 'voter-ip-A',
+    });
+    assert.ok(firstVote);
+    assert.equal(firstVote.status, 'pending');
+    assert.equal(firstVote.confirmationsCount, 1);
 
-  // 3) Second independent voter promotes to 'verified' and makes it searchable!
-  const secondIndependentVote = recordCommunityConfirmation({
-    year: 2022,
-    artist: 'Artista Verificado',
-    commission: 'Falla Consenso Test Unit',
-    referenceImageUrl: 'https://example.com/consenso.jpg',
-    visualSignature: sig,
-    aiVisualScore: 76,
-    voterHash: 'voter-ip-B',
-  });
-  assert.ok(secondIndependentVote);
-  assert.equal(secondIndependentVote.status, 'verified');
-  assert.equal(secondIndependentVote.confirmationsCount, 2);
+    const duplicateVoteSameIp = recordCommunityConfirmation({
+      year: 2022,
+      artist: null,
+      commission: 'Falla Consenso Test Unit',
+      referenceImageUrl: 'https://example.com/consenso.jpg',
+      visualSignature: sig,
+      aiVisualScore: 76,
+      voterHash: 'voter-ip-A',
+    });
+    assert.ok(duplicateVoteSameIp);
+    assert.equal(duplicateVoteSameIp.status, 'pending');
+    assert.equal(duplicateVoteSameIp.confirmationsCount, 1);
 
-  const hits = findVerifiedCommunityMatches(sig, 89, 2);
-  assert.ok(hits.some((h) => h.commission === 'Falla Consenso Test Unit'));
+    // 3) Second independent voter promotes to 'verified' and makes it searchable!
+    const secondIndependentVote = recordCommunityConfirmation({
+      year: 2022,
+      artist: 'Artista Verificado',
+      commission: 'Falla Consenso Test Unit',
+      referenceImageUrl: 'https://example.com/consenso.jpg',
+      visualSignature: sig,
+      aiVisualScore: 76,
+      voterHash: 'voter-ip-B',
+    });
+    assert.ok(secondIndependentVote);
+    assert.equal(secondIndependentVote.status, 'verified');
+    assert.equal(secondIndependentVote.confirmationsCount, 2);
+
+    const hits = findVerifiedCommunityMatches(sig, 89, 2);
+    assert.ok(hits.some((h) => h.commission === 'Falla Consenso Test Unit'));
+  } finally {
+    cleanup();
+  }
 });
