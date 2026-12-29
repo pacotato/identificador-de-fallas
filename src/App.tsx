@@ -466,6 +466,7 @@ export function App() {
         fieldCertainty: candidate.fieldCertainty,
         confidence: 'alta',
         confidenceScore: Math.max(prev.confidenceScore, candidate.visualMatchScore, 90),
+        uncertainNotice: null,
         requiresVisualConfirmation: false,
         confirmedGallery: preVerifiedPhotos,
       };

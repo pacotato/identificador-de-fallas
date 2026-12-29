@@ -467,7 +467,7 @@ export function ResultCard({
         </div>
       </div>
 
-      {result.uncertainNotice && (
+      {result.uncertainNotice && result.confidence !== 'alta' && (
         <div className={`subtle-banner ${result.confidence === 'baja' ? 'low' : 'medium'}`}>
           <AlertTriangle size={15} className="notice-icon" />
           <span>{result.uncertainNotice}</span>
