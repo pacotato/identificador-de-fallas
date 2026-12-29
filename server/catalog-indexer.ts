@@ -227,13 +227,17 @@ async function fetchImageBuffer(url: string): Promise<Buffer | null> {
 async function runWithConcurrency<T>(
   items: T[],
   limit: number,
-  worker: (item: T) => Promise<void>
+  worker: (item: T) => Promise<void>,
+  delayMs = 0
 ): Promise<void> {
   let cursor = 0;
   const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (cursor < items.length) {
       const idx = cursor++;
       await worker(items[idx]);
+      if (delayMs > 0) {
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
     }
   });
   await Promise.all(runners);
@@ -454,33 +458,38 @@ export async function indexWikimediaCommonsFallas(maxNewImages = 120): Promise<{
     progress.total = candidates.length;
     progress.lastMessage = `Calculando firmas visuales de ${candidates.length} fotografías de Wikimedia Commons…`;
 
-    await runWithConcurrency(candidates, 8, async (item) => {
-      const buf = await fetchImageBuffer(item.thumbUrl);
-      progress.processed += 1;
-      if (!buf) return;
-      try {
-        const sig = await computeVisualSignatureFromBuffer(buf);
-        upsertReferenceImage({
-          id: item.id,
-          source: 'wikimedia',
-          title: item.title,
-          year: item.year,
-          commission: item.commission,
-          artist: null,
-          motto: null,
-          category: item.category,
-          section: null,
-          pageUrl: item.pageUrl,
-          thumbUrl: item.thumbUrl,
-          lat: item.lat,
-          lng: item.lng,
-          visualSignature: sig,
-        });
-        progress.added += 1;
-      } catch {
-        // Skip undecodable thumbnails
-      }
-    });
+    await runWithConcurrency(
+      candidates,
+      4,
+      async (item) => {
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        progress.processed += 1;
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'wikimedia',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: null,
+            motto: null,
+            category: item.category,
+            section: null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: item.lat,
+            lng: item.lng,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // Skip undecodable thumbnails
+        }
+      },
+      120
+    );
 
     const stats = getDatabaseStats();
     progress.lastMessage = `Wikimedia Commons indexado: +${progress.added} fotografías nuevas (total referencias: ${stats.referenceTotal}).`;
@@ -823,6 +832,59 @@ export async function syncWikipediaHistoricalCatalog(): Promise<{
     }
   } catch {
     // Keep what we parsed
+  }
+
+  // 3) Valencian Wikipedia: Premis a les falles (Secció Especial + Enginy i Gràcia Grande & Infantil)
+  try {
+    const caPremisUrl =
+      'https://ca.wikipedia.org/w/api.php?action=parse&page=Premis_a_les_falles&prop=wikitext&format=json';
+    const res = await fetch(caPremisUrl, {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { parse?: { wikitext?: { '*'?: string } } };
+      const wt = json.parse?.wikitext?.['*'] ?? '';
+
+      // Extract Enginy i Gràcia Grande & Infantil sections (rich additional historical fallas!)
+      const egGrandeMatch = wt.match(
+        /===\s*Secció Especial\s*"?Enginy i Gràcia"?\s*===([\s\S]*?)(?====|$)/i
+      );
+      const egInfMatch = wt.match(
+        /===\s*Secció Especial Infantil\s*"?Enginy i Gràcia"?\s*===([\s\S]*?)(?====|$)/i
+      );
+
+      const parseEnginyPart = (part: string, category: FallaCategory) => {
+        for (const cells of parseWikiTableRows(part)) {
+          const year = extractYearFromText(cells[0] ?? '');
+          const commission = cells[1] ?? '';
+          if (!year || commission.length < 3 || /suspendid|no se plant|sense premi/i.test(commission)) {
+            continue;
+          }
+          const artist = cells[2] && cells[2].length >= 3 ? cells[2] : null;
+          const motto = cells[3] && cells[3].length >= 2 ? cells[3] : null;
+          const id = `cawiki-eg-${category}-${year}-${commission.toLowerCase().slice(0, 20)}`;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          records.push({
+            id,
+            year,
+            commission,
+            artist,
+            motto,
+            category,
+            section: 'Secció Especial',
+            award: `1r Premi Enginy i Gràcia ${year}`,
+            sourceUrl: 'https://ca.wikipedia.org/wiki/Premis_a_les_falles',
+          });
+        }
+      };
+
+      if (egGrandeMatch?.[1]) parseEnginyPart(egGrandeMatch[1], 'grande');
+      if (egInfMatch?.[1]) parseEnginyPart(egInfMatch[1], 'infantil');
+    }
+  } catch {
+    // Keep Spanish Wikipedia records if ca.wikipedia is transiently unavailable
   }
 
   if (records.length === 0) {

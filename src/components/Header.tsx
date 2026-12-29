@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Flame,
   History,
   Settings,
   AlertCircle,
@@ -21,6 +20,50 @@ interface HeaderProps {
   onOpenDatabase: () => void;
   onOpenHistory: () => void;
   onOpenSettings: () => void;
+}
+
+function ValencianCrest() {
+  return (
+    <svg viewBox="0 0 40 40" className="brand-crest-svg" aria-hidden="true">
+      <defs>
+        <linearGradient id="crest-bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#d4472d" />
+          <stop offset="100%" stopColor="#a72c1c" />
+        </linearGradient>
+        <linearGradient id="flame-grad" x1="0.5" y1="0" x2="0.5" y2="1">
+          <stop offset="0%" stopColor="#ffe07d" />
+          <stop offset="55%" stopColor="#f6b235" />
+          <stop offset="100%" stopColor="#ffffff" />
+        </linearGradient>
+      </defs>
+      {/* Ceramic tile medallion */}
+      <rect x="1.5" y="1.5" width="37" height="37" rx="11" fill="url(#crest-bg)" />
+      {/* Subtle golden azulejo inner diamond frame */}
+      <path
+        d="M20 4.5 L35.5 20 L20 35.5 L4.5 20 Z"
+        fill="none"
+        stroke="#f5c75c"
+        strokeOpacity="0.34"
+        strokeWidth="1"
+      />
+      {/* Tiny Mediterranean cobalt corner glints */}
+      <circle cx="8" cy="8" r="1.4" fill="#f5c75c" fillOpacity="0.7" />
+      <circle cx="32" cy="8" r="1.4" fill="#f5c75c" fillOpacity="0.7" />
+      <circle cx="8" cy="32" r="1.4" fill="#f5c75c" fillOpacity="0.7" />
+      <circle cx="32" cy="32" r="1.4" fill="#f5c75c" fillOpacity="0.7" />
+      {/* Stylised Cremà flame rising from Valencian arch */}
+      <path
+        d="M20.6 8.8 C21.8 14.3 17.3 16.7 17.3 21.1 C17.3 23.6 19.1 25.3 21.2 25.3 C23.6 25.3 25.3 23.1 25.3 19.8 C25.3 18.1 24.7 16.4 23.9 15.1 C27.2 17.5 29.2 21.3 29.2 25.1 C29.2 29.8 25.2 32.8 20 32.8 C14.8 32.8 10.8 29.8 10.8 25.1 C10.8 19.2 15.2 13.7 20.6 8.8 Z"
+        fill="url(#flame-grad)"
+      />
+      {/* Inner warm spark */}
+      <path
+        d="M20 21.8 C21.5 24 22.8 25.6 22.8 27.4 C22.8 29.1 21.5 30.3 20 30.3 C18.5 30.3 17.2 29.1 17.2 27.4 C17.2 25.6 18.5 24 20 21.8 Z"
+        fill="#c83e2b"
+        fillOpacity="0.55"
+      />
+    </svg>
+  );
 }
 
 function LanguageFlag({ code }: { code: Language }) {
@@ -123,9 +166,12 @@ export function Header({
       <div className="container header-inner">
         <button type="button" className="brand" onClick={onResetHome}>
           <span className="brand-mark" aria-hidden="true">
-            <Flame size={18} strokeWidth={2.2} />
+            <ValencianCrest />
           </span>
-          <span className="brand-name">{t.appName}</span>
+          <span className="brand-text">
+            <span className="brand-name">{t.appName}</span>
+            <span className="brand-origin">València</span>
+          </span>
         </button>
 
         <nav className="header-actions" aria-label="Navegación principal">

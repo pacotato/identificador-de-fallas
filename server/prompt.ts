@@ -43,7 +43,7 @@ export function buildSystemPrompt(language: Language): string {
 
 Tu misión es analizar la fotografía proporcionada e identificar con RIGOR DOCUMENTAL ABSOLUTO:
 1. El AÑO en que fue plantada la falla.
-2. El ARTISTA FALLERO (o taller/equipo artístico).
+2. El ARTISTA FALLERO (o taller/equipo artístico). Si fue diseñada por un artista/ilustrador invitado y construida por un artista fallero distinto (ej. «Octavio Vicent (diseño de Salvador Dalí)», «Latorre y Sanz (diseño de Okuda San Miguel)»), incluye SIEMPRE ambos nombres con claridad.
 3. La COMISIÓN FALLERA a la que pertenece el monumento.
 
 REGLA DE ORO ANTI-ERROR (MÁXIMA PRIORIDAD):

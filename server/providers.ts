@@ -528,6 +528,7 @@ function lensMatchesPrimaryTopic(lm: LensMatch, result: FallaIdentification): bo
  */
 async function enrichCandidateMetadataFromPageWithGemini(params: {
   candidate: VisualCandidate;
+  extraPageUrls?: string[];
   userImageBase64: string;
   userMimeType: string;
   candidateImageBase64?: string | null;
@@ -542,10 +543,21 @@ async function enrichCandidateMetadataFromPageWithGemini(params: {
     !candidate.commission ||
     /\s[-|]\s*$|\.\.\.$|\|/.test(candidate.commission);
 
-  if (!needsEnrichment || !candidate.referencePageUrl) return candidate;
+  const urlsToRead = Array.from(
+    new Set(
+      [candidate.referencePageUrl, ...(params.extraPageUrls ?? [])].filter(
+        (u): u is string => Boolean(u && u.startsWith('http'))
+      )
+    )
+  ).slice(0, 2);
 
-  const pageText = await fetchFullArticleText(candidate.referencePageUrl);
-  if (!pageText || pageText.length < 40) return candidate;
+  if (!needsEnrichment || urlsToRead.length === 0) return candidate;
+
+  const texts = (await Promise.all(urlsToRead.map((u) => fetchFullArticleText(u)))).filter(
+    (t): t is string => Boolean(t && t.length >= 40)
+  );
+  if (texts.length === 0) return candidate;
+  const pageText = texts.join('\n\n--- SECOND SOURCE PAGE ---\n\n').slice(0, 7500);
 
   const langMap: Record<Language, string> = {
     es: 'Spanish',
@@ -565,6 +577,7 @@ Carefully read the webpage text and extract the EXACT metadata that belongs spec
 CRITICAL ANTI-MIXUP RULE:
 - Some webpages mention MULTIPLE fallas or multiple years/artists in one article.
 - ONLY extract a year, artist, commission, or motto if the text clearly refers to the SPECIFIC monument depicted in the photo(s). If unsure which entry on the page matches the photo, leave that field null.
+- If the falla was designed by a guest artist/illustrator and built by a falla artist (e.g. "Octavio Vicent (diseño de Salvador Dalí)"), ALWAYS include both names in "artist".
 - Write "summary" (2-3 clear sentences) in ${langMap[params.language] ?? 'Spanish'}.
 
 WEBPAGE TEXT:
@@ -1101,17 +1114,21 @@ export async function verifyAndAttachVisualCandidates(params: {
 
   // Enrich the top candidate(s) from their source webpage if year, artist, or commission is still missing!
   const enrichedCandidates = await Promise.all(
-    mergedGroups.slice(0, 3).map(async (g) =>
-      enrichCandidateMetadataFromPageWithGemini({
+    mergedGroups.slice(0, 3).map(async (g) => {
+      const extraPageUrls = (g.candidate.verifiedGallery ?? [])
+        .map((p) => p.pageUrl)
+        .filter((u): u is string => Boolean(u && u !== g.candidate.referencePageUrl));
+      return enrichCandidateMetadataFromPageWithGemini({
         candidate: g.candidate,
+        extraPageUrls,
         userImageBase64: params.userImageBase64,
         userMimeType: params.userMimeType,
         candidateImageBase64: g.refBase64,
         apiKey: params.apiKey,
         model: params.model,
         language: params.language,
-      })
-    )
+      });
+    })
   );
 
   const primaryRejectedByVision = evaluated.some(
