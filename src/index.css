@@ -2425,3 +2425,9 @@ select {
 .history-top-row {
   flex-wrap: wrap;
 }
+
+.history-thumb-link {
+  display: block;
+  flex-shrink: 0;
+  line-height: 0;
+}
