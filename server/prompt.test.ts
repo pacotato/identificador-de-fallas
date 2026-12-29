@@ -424,3 +424,38 @@ test('extractPhotosFromArticleHtml pulls real falla photos and filters out logos
   assert.equal(photos[1].fullImageUrl, 'https://www.distritofallas.com/wp-content/uploads/1981-concorde-2.jpg');
   assert.equal(photos[2].fullImageUrl, 'https://www.distritofallas.com/wp-content/uploads/1981-concorde-3.jpg');
 });
+
+test('isFallaRelevantMatch rejects Falleras Mayores / indumentaria / event portrait pages', () => {
+  assert.equal(
+    isFallaRelevantMatch({
+      title: 'Fotografías oficiales de las Falleras Mayores de València 2025 - Cendra Digital',
+      link: 'https://www.cendradigital.com/2025/falleras-mayores/',
+      isSpecialistSource: true,
+    }),
+    false
+  );
+  assert.equal(
+    isFallaRelevantMatch({
+      title: 'Exaltación y Corte de Honor 2024',
+      link: 'https://www.fallas.com/exaltacion-corte-de-honor/',
+      isSpecialistSource: true,
+    }),
+    false
+  );
+  assert.equal(
+    isFallaRelevantMatch({
+      title: 'Traje de fallera e indumentaria valenciana',
+      link: 'https://example.com/indumentaria-fallera',
+      isSpecialistSource: false,
+    }),
+    false
+  );
+  assert.equal(
+    isFallaRelevantMatch({
+      title: 'Falla Plaza del Ayuntamiento 1954 de Octavio Vicent y Dalí',
+      link: 'https://www.cendradigital.com/2020/05/29/ano-1954-falla-plaza-del-ayuntamiento/',
+      isSpecialistSource: true,
+    }),
+    true
+  );
+});

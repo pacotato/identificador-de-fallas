@@ -328,6 +328,8 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
 }
 
 interface PairCompareResult {
+  image2IsMonument: boolean;
+  sharedExactFeatures: string[];
   verdict: 'same_monument' | 'possible_match' | 'different_monument';
   score: number;
   reason: string;
@@ -374,19 +376,19 @@ export function isCandidateRejected(
   return false;
 }
 
+/**
+ * Strictly BLIND 2-image visual comparison (NO candidate metadata label leaked -> zero confirmation bias!).
+ * Rejects immediately if Image 2 is NOT a falla monument (e.g. Falleras posing, portraits, crowds)
+ * OR if there are no concrete identical sculpted figures/elements shared by BOTH photos.
+ */
 async function compareTwoFallaPhotosWithGemini(params: {
   apiKey: string;
   model: string;
   userImageBase64: string;
   userMimeType: string;
   candidateImageBase64: string;
-  candidateLabel: string;
   language: Language;
 }): Promise<PairCompareResult | null> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    params.model
-  )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
-
   const langMap: Record<Language, string> = {
     es: 'Spanish',
     va: 'Valencian',
@@ -396,82 +398,138 @@ async function compareTwoFallaPhotosWithGemini(params: {
     it: 'Italian',
   };
 
-  const prompt = `You are a strict visual verifier for Fallas de València monuments.
-Compare Image 1 (user's photo) and Image 2 (candidate reference photo of "${params.candidateLabel}").
+  const prompt = `You are an ultra-strict, skeptical forensic visual verifier for Fallas de València monuments.
+Compare Image 1 and Image 2 purely visually (you have NO metadata — trust ONLY what your eyes literally see).
 
-Are Image 1 and Image 2 showing the EXACT SAME physical falla monument (the same sculpted figures, faces, central remate, colors, or structure — possibly from a different angle, lighting, or distance), OR are they TWO DIFFERENT fallas?
+STEP 1 — Check Image 2:
+Does Image 2 actually show a Falla monument sculpture / ninot / falla sketch?
+- If Image 2 shows REAL PEOPLE posing (such as Falleras / Falleras Mayores in traditional dress posing for a portrait, politicians, crowds without a clearly visible monument, logos, posters, or non-monument scenes), set "image2IsMonument": false, "verdict": "different_monument", "score": 0.
 
-BE EXTREMELY STRICT to prevent false positives:
-- Sharing a similar theme (e.g., both have colorful figures, a woman, an animal, or a similar style) is NOT a match -> verdict MUST be "different_monument" (score 0-35).
-- Only use "same_monument" (score 75-100) if unmistakable sculpted elements, faces, pose, shapes, or composition clearly belong to the same physical monument.
-- Use "possible_match" (score 45-74) ONLY if one photo is a sketch/boceto or opposite angle that plausibly matches the same monument's main structure, colors, and figures.
+STEP 2 — Describe BOTH images independently:
+- "image1Summary": What specific sculpted figures, faces, poses, objects, and architectural structure are in Image 1?
+- "image2Summary": What specific sculpted figures, faces, poses, objects, and architectural structure are in Image 2?
+
+STEP 3 — Compare strictly:
+Are Image 1 and Image 2 literally the EXACT SAME physical monument sculpture?
+- Being from the same historical era (e.g. both black-and-white/sepia 1940s photos) is NOT a match!
+- Being in the same square (e.g. Plaza del Ayuntamiento) is NOT a match (different fallas are built there every year)!
+- Having a vaguely similar theme (e.g. both have figures or rustic rocks) is NOT a match!
+- ONLY set "verdict": "same_monument" (score 80-100) if you can list at least 2 SPECIFIC identical sculpted figures/faces/props/structures visibly recognizable in BOTH Image 1 and Image 2.
+- ONLY set "verdict": "possible_match" (score 60-79) if at least 1 specific sculpted element/scene clearly matches across different angles or photo-vs-sketch.
+- Otherwise set "verdict": "different_monument" (score 0-40) and "sharedExactFeatures": [].
 
 Write "reason" in ${langMap[params.language] ?? 'Spanish'} (1 concise sentence).
 Return ONLY valid JSON:
-{"verdict":"same_monument"|"possible_match"|"different_monument","score":0,"reason":"..."}`;
+{
+  "image2IsMonument": true,
+  "image1Summary": "...",
+  "image2Summary": "...",
+  "sharedExactFeatures": ["..."],
+  "verdict": "same_monument"|"possible_match"|"different_monument",
+  "score": 0,
+  "reason": "..."
+}`;
 
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                inline_data: {
-                  mime_type: params.userMimeType,
-                  data: params.userImageBase64,
+  // Prefer stronger vision model for 2-image forensic verification, falling back cleanly if rate-limited
+  const modelsToTry = Array.from(
+    new Set(['gemini-3.5-flash', 'gemini-3-flash', params.model, 'gemini-3.5-flash-lite'])
+  );
+
+  for (const modelName of modelsToTry) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inline_data: {
+                    mime_type: params.userMimeType,
+                    data: params.userImageBase64,
+                  },
                 },
-              },
-              {
-                inline_data: {
-                  mime_type: 'image/jpeg',
-                  data: params.candidateImageBase64,
+                {
+                  inline_data: {
+                    mime_type: 'image/jpeg',
+                    data: params.candidateImageBase64,
+                  },
                 },
-              },
-              { text: prompt },
-            ],
+                { text: prompt },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
           },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-        },
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as GeminiResponse;
-    const raw = (data.candidates?.[0]?.content?.parts ?? [])
-      .map((p) => p.text ?? '')
-      .join('\n')
-      .trim();
-    const start = raw.indexOf('{');
-    const end = raw.lastIndexOf('}');
-    if (start === -1 || end <= start) return null;
-    const parsed = JSON.parse(raw.slice(start, end + 1)) as Partial<PairCompareResult>;
-    const score =
-      typeof parsed.score === 'number' && Number.isFinite(parsed.score)
-        ? Math.max(0, Math.min(100, Math.round(parsed.score)))
-        : 0;
-    let verdict: PairCompareResult['verdict'] = 'different_monument';
-    if (parsed.verdict === 'same_monument' && score >= 65) {
-      verdict = 'same_monument';
-    } else if (
-      (parsed.verdict === 'same_monument' || parsed.verdict === 'possible_match') &&
-      score >= 45
-    ) {
-      verdict = 'possible_match';
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (res.status === 429 || res.status === 404) {
+        continue;
+      }
+      if (!res.ok) return null;
+
+      const data = (await res.json()) as GeminiResponse;
+      const raw = (data.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text ?? '')
+        .join('\n')
+        .trim();
+      const start = raw.indexOf('{');
+      const end = raw.lastIndexOf('}');
+      if (start === -1 || end <= start) return null;
+
+      const parsed = JSON.parse(raw.slice(start, end + 1)) as Partial<PairCompareResult>;
+      const image2IsMonument = parsed.image2IsMonument === true;
+      const sharedExactFeatures = Array.isArray(parsed.sharedExactFeatures)
+        ? parsed.sharedExactFeatures.filter((s): s is string => typeof s === 'string' && s.trim().length > 3)
+        : [];
+      const rawScore =
+        typeof parsed.score === 'number' && Number.isFinite(parsed.score)
+          ? Math.max(0, Math.min(100, Math.round(parsed.score)))
+          : 0;
+
+      // Hard anti-false-positive gate: non-monument (e.g. Falleras posing!) or zero concrete shared features -> REJECT!
+      if (!image2IsMonument || sharedExactFeatures.length === 0) {
+        return {
+          image2IsMonument,
+          sharedExactFeatures: [],
+          verdict: 'different_monument',
+          score: 0,
+          reason: typeof parsed.reason === 'string' ? parsed.reason.trim() : '',
+        };
+      }
+
+      let verdict: PairCompareResult['verdict'] = 'different_monument';
+      if (parsed.verdict === 'same_monument' && rawScore >= 78 && sharedExactFeatures.length >= 2) {
+        verdict = 'same_monument';
+      } else if (
+        (parsed.verdict === 'same_monument' || parsed.verdict === 'possible_match') &&
+        rawScore >= 60
+      ) {
+        verdict = 'possible_match';
+      }
+
+      return {
+        image2IsMonument,
+        sharedExactFeatures,
+        verdict,
+        score: rawScore,
+        reason: typeof parsed.reason === 'string' ? parsed.reason.trim() : '',
+      };
+    } catch {
+      continue;
     }
-    return {
-      verdict,
-      score,
-      reason: typeof parsed.reason === 'string' ? parsed.reason.trim() : '',
-    };
-  } catch {
-    return null;
   }
+
+  return null;
 }
 
 const NO_VISUAL_MATCH_NOTICE: Record<Language, string> = {
@@ -985,30 +1043,33 @@ export async function verifyAndAttachVisualCandidates(params: {
       }
 
       const refBase64 = await fetchReferenceImageAsBase64(refPhoto.imageUrl);
-      let verdict: VisualMatchVerdict = 'unverified';
-      let score = 50;
-      let reason: string | null = null;
-
-      if (refBase64) {
-        const cmp = await compareTwoFallaPhotosWithGemini({
-          apiKey: params.apiKey,
-          model: params.model,
-          userImageBase64: params.userImageBase64,
-          userMimeType: params.userMimeType,
-          candidateImageBase64: refBase64,
-          candidateLabel: [draft.commission, draft.year, draft.motto].filter(Boolean).join(' · '),
-          language: params.language,
-        });
-
-        if (cmp) {
-          if (cmp.verdict === 'different_monument' || cmp.score < 42) {
-            return { draft, candidate: null, refBase64, explicitlyRejectedByVision: true };
-          }
-          verdict = cmp.verdict;
-          score = cmp.score;
-          reason = cmp.reason || null;
-        }
+      // FAIL-CLOSED: never present an unverified photo if we cannot download & visually verify it!
+      if (!refBase64) {
+        return { draft, candidate: null, refBase64: null, explicitlyRejectedByVision: false };
       }
+
+      const cmp = await compareTwoFallaPhotosWithGemini({
+        apiKey: params.apiKey,
+        model: params.model,
+        userImageBase64: params.userImageBase64,
+        userMimeType: params.userMimeType,
+        candidateImageBase64: refBase64,
+        language: params.language,
+      });
+
+      // FAIL-CLOSED: if visual comparison fails, rejects non-monument (e.g. Falleras posing!), or scores < 60 -> DROP IT!
+      if (!cmp || !cmp.image2IsMonument || cmp.verdict === 'different_monument' || cmp.score < 60) {
+        return {
+          draft,
+          candidate: null,
+          refBase64,
+          explicitlyRejectedByVision: Boolean(cmp),
+        };
+      }
+
+      const verdict: VisualMatchVerdict = cmp.verdict;
+      const score = cmp.score;
+      const reason: string | null = cmp.reason || null;
 
       const vc: VisualCandidate = {
         id: draft.id,
@@ -1048,7 +1109,7 @@ export async function verifyAndAttachVisualCandidates(params: {
   // Deduplicate & merge multiple verified photos of the EXACT SAME falla into ONE rich candidate
   // (preferring complete metadata over raw Lens titles, and keeping all verified photos in verifiedGallery!)
   const survivingRaw = evaluated
-    .filter((e): e is { draft: DraftCandidate; candidate: VisualCandidate; refBase64: string | null; explicitlyRejectedByVision: false } =>
+    .filter((e): e is { draft: DraftCandidate; candidate: VisualCandidate; refBase64: string; explicitlyRejectedByVision: boolean } =>
       e.candidate !== null
     )
     .sort((a, b) => {

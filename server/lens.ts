@@ -65,7 +65,17 @@ const DEDICATED_FALLA_DOMAINS = [
 ];
 
 const FALLA_RELEVANCE_REGEX =
-  /\bfall[ae]s?\b|\bfaller[oa]s?\b|\bninots?\b|\bplant[àa]\b|\bcrem[àa]\b|\bsecci[óo]n?\s+especial\b|\bjunta\s+central\s+fallera\b|\bcendra\s+digital\b|\bbdfallas\b|\bdistritofallas\b|\bactualidad\s+fallera\b/i;
+  /\bfall[ae]s?\b|\bninots?\b|\bplant[àa]\b|\bcrem[àa]\b|\bsecci[óo]n?\s+especial\b|\bjunta\s+central\s+fallera\b|\bcendra\s+digital\b|\bbdfallas\b|\bdistritofallas\b|\bactualidad\s+fallera\b|\bartista\s+faller|\bcomisi[óo]n\s+faller/i;
+
+/**
+ * Rejects Fallas-world pages that are about people/events/costumes (Falleras Mayores,
+ * Corte de Honor, Indumentaria, Exaltación, Ofrenda, Mascletà, Crida) rather than monuments!
+ */
+const NON_MONUMENT_FALLA_EVENT_REGEX =
+  /\bfallera(?:s)?\s+mayor(?:es)?\b|\bcorte\s+de\s+honor\b|\bcort\s+d['’]honor\b|\bexaltaci[óo]n?\b|\bproclamaci[óo]n?\b|\bnombramiento\b|\bindumentaria\b|\btraje\s+de\s+fallera\b|\bvestid[oa]\s+de\s+fallera\b|\bmanteleta|\bpeineta|\baderezo|\bofrenda\b|\bofrena\b|\bmasclet[àa]\b|\bcrida\b|\bdespert[àa]\b|\bcabalgata\b|\bcavalcada\b|\bbesamanos\b|\bpresentaci[óo]n\s+de\s+las?\s+fallera|\belecci[óo]n\s+de\s+las?\s+fallera|\bfotograf[íi]as?\s+oficiales?\s+de\s+las?\s+fallera/i;
+
+const EXPLICIT_MONUMENT_SIGNAL_REGEX =
+  /\bmonumento|\bninot|\bboceto|\besb[òo]s|\bremate|\bplant[àa]\b|\bcrem[àa]\b|\bsecci[óo]n\s+especial|\bfalla\s+(?:municipal|grande|gran|infantil|del\s+ayuntamiento|de\s+l['’]ajuntament)/i;
 
 const PAGE_FETCH_UA =
   'Mozilla/5.0 (compatible; IdentificadorDeFallas/1.0; +https://github.com/pacotato/identificador-de-fallas)';
@@ -114,8 +124,16 @@ export function isSpecialistFallaUrl(url: string): boolean {
  * (prevents generic non-Fallas pages like Wikipedia's "Concorde airplane" from polluting results).
  */
 export function isFallaRelevantMatch(match: LensMatch): boolean {
+  const titleAndUrl = `${match.title} ${match.link}`;
+  // Strictly block pages about Falleras Mayores / Indumentaria / Ofrenda / Mascletà unless clearly about a monument
+  if (
+    NON_MONUMENT_FALLA_EVENT_REGEX.test(titleAndUrl) &&
+    !EXPLICIT_MONUMENT_SIGNAL_REGEX.test(titleAndUrl)
+  ) {
+    return false;
+  }
   if (match.isSpecialistSource || isSpecialistFallaUrl(match.link)) return true;
-  const text = `${match.title} ${match.link} ${match.source ?? ''} ${match.pageSnippet ?? ''}`;
+  const text = `${titleAndUrl} ${match.source ?? ''} ${match.pageSnippet ?? ''}`;
   return FALLA_RELEVANCE_REGEX.test(text);
 }
 
@@ -685,7 +703,13 @@ export async function findReferenceImageForFalla(params: {
           const imgUrl = item.thumbnail?.trim() || item.original?.trim();
           if (!imgUrl || !isSafePublicImageUrl(imgUrl)) continue;
           const combined = `${item.title ?? ''} ${item.link ?? ''}`.toLowerCase();
-          if (/logo|escudo|boceto|mapa/i.test(combined) && !/falla/i.test(combined)) continue;
+          if (/logo|escudo|mapa/i.test(combined) && !/falla/i.test(combined)) continue;
+          if (
+            NON_MONUMENT_FALLA_EVENT_REGEX.test(combined) &&
+            !EXPLICIT_MONUMENT_SIGNAL_REGEX.test(combined)
+          ) {
+            continue;
+          }
           return {
             imageUrl: imgUrl,
             pageUrl: item.link?.trim() || null,
