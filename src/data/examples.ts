@@ -26,13 +26,13 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
     label: 'Ayuntamiento · 2022',
     year: 2022,
     photoUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg/640px-Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg/500px-Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
     photoPageUrl:
       'https://commons.wikimedia.org/wiki/File:Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
     gallery: [
       {
         imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg/640px-Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg/500px-Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
         fullImageUrl:
           'https://upload.wikimedia.org/wikipedia/commons/3/32/Falla_Pla%C3%A7a_de_l%27Ajuntament._Protegeix_all%C3%B2_que_estimes_02.jpg',
         pageUrl:
@@ -43,7 +43,7 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
       },
       {
         imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg/640px-Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg',
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg/500px-Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg',
         fullImageUrl:
           'https://upload.wikimedia.org/wikipedia/commons/c/c9/Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg',
         pageUrl: 'https://commons.wikimedia.org/wiki/File:Falla_Pla%C3%A7a_de_l%27Ajuntament_2022.jpg',
@@ -140,12 +140,12 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
     label: 'Exposición · 2023',
     year: 2023,
     photoUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/92/Exposici%C3%B3_MMXXIII_-_01.jpg/640px-Exposici%C3%B3_MMXXIII_-_01.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/92/Exposici%C3%B3_MMXXIII_-_01.jpg/500px-Exposici%C3%B3_MMXXIII_-_01.jpg',
     photoPageUrl: 'https://commons.wikimedia.org/wiki/File:Exposici%C3%B3_MMXXIII_-_01.jpg',
     gallery: [
       {
         imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/9/92/Exposici%C3%B3_MMXXIII_-_01.jpg/640px-Exposici%C3%B3_MMXXIII_-_01.jpg',
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/9/92/Exposici%C3%B3_MMXXIII_-_01.jpg/500px-Exposici%C3%B3_MMXXIII_-_01.jpg',
         fullImageUrl:
           'https://upload.wikimedia.org/wikipedia/commons/9/92/Exposici%C3%B3_MMXXIII_-_01.jpg',
         pageUrl: 'https://commons.wikimedia.org/wiki/File:Exposici%C3%B3_MMXXIII_-_01.jpg',
@@ -155,7 +155,7 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
       },
       {
         imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Exposici%C3%B3_MMXXIII_-_02.jpg/640px-Exposici%C3%B3_MMXXIII_-_02.jpg',
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Exposici%C3%B3_MMXXIII_-_02.jpg/500px-Exposici%C3%B3_MMXXIII_-_02.jpg',
         fullImageUrl:
           'https://upload.wikimedia.org/wikipedia/commons/6/68/Exposici%C3%B3_MMXXIII_-_02.jpg',
         pageUrl: 'https://commons.wikimedia.org/wiki/File:Exposici%C3%B3_MMXXIII_-_02.jpg',
@@ -165,7 +165,7 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
       },
       {
         imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/1/16/Exposici%C3%B3_MMXXIII_-_03.jpg/640px-Exposici%C3%B3_MMXXIII_-_03.jpg',
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/1/16/Exposici%C3%B3_MMXXIII_-_03.jpg/500px-Exposici%C3%B3_MMXXIII_-_03.jpg',
         fullImageUrl:
           'https://upload.wikimedia.org/wikipedia/commons/1/16/Exposici%C3%B3_MMXXIII_-_03.jpg',
         pageUrl: 'https://commons.wikimedia.org/wiki/File:Exposici%C3%B3_MMXXIII_-_03.jpg',
@@ -262,12 +262,12 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
     label: 'Ayuntamiento · 2018',
     year: 2018,
     photoUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Falla_Ayuntamiento_2018_07.jpg/640px-Falla_Ayuntamiento_2018_07.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Falla_Ayuntamiento_2018_07.jpg/500px-Falla_Ayuntamiento_2018_07.jpg',
     photoPageUrl: 'https://commons.wikimedia.org/wiki/File:Falla_Ayuntamiento_2018_07.jpg',
     gallery: [
       {
         imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Falla_Ayuntamiento_2018_07.jpg/640px-Falla_Ayuntamiento_2018_07.jpg',
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Falla_Ayuntamiento_2018_07.jpg/500px-Falla_Ayuntamiento_2018_07.jpg',
         fullImageUrl:
           'https://upload.wikimedia.org/wikipedia/commons/1/11/Falla_Ayuntamiento_2018_07.jpg',
         pageUrl: 'https://commons.wikimedia.org/wiki/File:Falla_Ayuntamiento_2018_07.jpg',
@@ -277,7 +277,7 @@ export const EXAMPLE_FALLAS: ExampleFalla[] = [
       },
       {
         imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/0/06/Falla.Okuda_San_Miguel.png/640px-Falla.Okuda_San_Miguel.png',
+          'https://upload.wikimedia.org/wikipedia/commons/thumb/0/06/Falla.Okuda_San_Miguel.png/500px-Falla.Okuda_San_Miguel.png',
         fullImageUrl:
           'https://upload.wikimedia.org/wikipedia/commons/0/06/Falla.Okuda_San_Miguel.png',
         pageUrl: 'https://commons.wikimedia.org/wiki/File:Falla.Okuda_San_Miguel.png',

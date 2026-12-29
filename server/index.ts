@@ -445,15 +445,28 @@ app.get('/api/image-proxy', async (req, res) => {
     return;
   }
   try {
-    const upstream = await fetch(rawUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (compatible; IdentificadorDeFallas/1.0; +https://github.com/pacotato/identificador-de-fallas)',
-        Accept: 'image/*,*/*;q=0.8',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(9000),
-    });
+    const fetchImg = (targetUrl: string) =>
+      fetch(targetUrl, {
+        headers: {
+          'User-Agent':
+            'IdentificadorDeFallas/1.0 (https://github.com/pacotato/identificador-de-fallas)',
+          Accept: 'image/*,*/*;q=0.8',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(9000),
+      });
+
+    let upstream = await fetchImg(rawUrl);
+    if (
+      !upstream.ok &&
+      rawUrl.includes('upload.wikimedia.org/wikipedia/commons/thumb/') &&
+      /\/\d+px-[^/]+$/.test(rawUrl)
+    ) {
+      const normalizedWikiUrl = rawUrl.replace(/\/\d+px-([^/]+)$/, '/500px-$1');
+      if (normalizedWikiUrl !== rawUrl) {
+        upstream = await fetchImg(normalizedWikiUrl);
+      }
+    }
     if (!upstream.ok) {
       res.status(502).send('Upstream image error');
       return;
