@@ -1,9 +1,11 @@
 import type { ClientSettings, HistoryEntry, Language } from '../types';
 
-const SETTINGS_KEY = 'fallaid_settings_v3';
-const HISTORY_KEY = 'fallaid_history_v1';
-const LANG_KEY = 'fallaid_lang_v1';
+const SETTINGS_KEY = 'reconocedor_fallas_settings_v1';
+const HISTORY_KEY = 'reconocedor_fallas_history_v1';
+const LANG_KEY = 'reconocedor_fallas_lang_v1';
 const MAX_HISTORY_ITEMS = 20;
+
+const SUPPORTED_LANGUAGES: readonly Language[] = ['es', 'va', 'en', 'fr', 'de', 'it'];
 
 export const DEFAULT_SETTINGS: ClientSettings = {
   geminiModel: 'gemini-3.5-flash-lite',
@@ -14,10 +16,27 @@ export const DEFAULT_SETTINGS: ClientSettings = {
   useExifHints: true,
 };
 
+function detectBrowserLanguage(): Language {
+  try {
+    const raw = (navigator.language || 'es').toLowerCase();
+    if (raw.startsWith('ca') || raw.includes('val')) return 'va';
+    if (raw.startsWith('en')) return 'en';
+    if (raw.startsWith('fr')) return 'fr';
+    if (raw.startsWith('de')) return 'de';
+    if (raw.startsWith('it')) return 'it';
+    return 'es';
+  } catch {
+    return 'es';
+  }
+}
+
 export function loadLanguage(): Language {
   try {
-    const raw = localStorage.getItem(LANG_KEY);
-    return raw === 'va' ? 'va' : 'es';
+    const raw = localStorage.getItem(LANG_KEY) ?? localStorage.getItem('fallaid_lang_v1');
+    if (raw && SUPPORTED_LANGUAGES.includes(raw as Language)) {
+      return raw as Language;
+    }
+    return detectBrowserLanguage();
   } catch {
     return 'es';
   }
@@ -35,6 +54,7 @@ export function loadSettings(): ClientSettings {
   try {
     const raw =
       localStorage.getItem(SETTINGS_KEY) ??
+      localStorage.getItem('fallaid_settings_v3') ??
       localStorage.getItem('fallaid_settings_v2') ??
       localStorage.getItem('fallaid_settings_v1');
     if (!raw) return { ...DEFAULT_SETTINGS };
@@ -66,7 +86,7 @@ export function saveSettings(settings: ClientSettings): void {
 
 export function loadHistory(): HistoryEntry[] {
   try {
-    const raw = localStorage.getItem(HISTORY_KEY);
+    const raw = localStorage.getItem(HISTORY_KEY) ?? localStorage.getItem('fallaid_history_v1');
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as HistoryEntry[]) : [];

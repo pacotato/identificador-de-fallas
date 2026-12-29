@@ -1,15 +1,14 @@
-import { Flame, History, Settings, CheckCircle2, AlertCircle, Database } from 'lucide-react';
+import { Flame, History, Settings, AlertCircle, Database, Globe } from 'lucide-react';
 import type { Language } from '../types';
-import type { Translations } from '../i18n';
+import { LANGUAGE_OPTIONS, type Translations } from '../i18n';
 
 interface HeaderProps {
   t: Translations;
   language: Language;
   onLanguageChange: (lang: Language) => void;
   apiConfigured: boolean;
-  activeProviderLabel: string;
-  dbTotalCount: number;
   historyCount: number;
+  onResetHome: () => void;
   onOpenDatabase: () => void;
   onOpenHistory: () => void;
   onOpenSettings: () => void;
@@ -20,87 +19,83 @@ export function Header({
   language,
   onLanguageChange,
   apiConfigured,
-  activeProviderLabel,
-  dbTotalCount,
   historyCount,
+  onResetHome,
   onOpenDatabase,
   onOpenHistory,
   onOpenSettings,
 }: HeaderProps) {
   return (
     <header className="site-header">
-      <div className="tile-ribbon" aria-hidden="true" />
       <div className="container header-inner">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <Flame size={20} strokeWidth={2.2} />
-          </div>
-          <div className="brand-text">
-            <span className="brand-name">FallaID</span>
-            <span className="brand-subtitle">{t.appSubtitle}</span>
-          </div>
-        </div>
+        <button type="button" className="brand" onClick={onResetHome}>
+          <span className="brand-mark" aria-hidden="true">
+            <Flame size={18} strokeWidth={2.2} />
+          </span>
+          <span className="brand-name">{t.appName}</span>
+        </button>
 
-        <div className="header-actions">
-          <div className="lang-switch" role="group" aria-label="Idioma">
-            <button
-              type="button"
-              className={`lang-btn ${language === 'es' ? 'active' : ''}`}
-              onClick={() => onLanguageChange('es')}
+        <nav className="header-actions" aria-label="Navegación principal">
+          <label className="lang-select-wrap" title={t.languageLabel}>
+            <Globe size={15} className="lang-select-icon" aria-hidden="true" />
+            <span className="sr-only">{t.languageLabel}</span>
+            <select
+              className="lang-select"
+              value={language}
+              onChange={(e) => onLanguageChange(e.target.value as Language)}
+              aria-label={t.languageLabel}
             >
-              ES
-            </button>
-            <button
-              type="button"
-              className={`lang-btn ${language === 'va' ? 'active' : ''}`}
-              onClick={() => onLanguageChange('va')}
-            >
-              VA
-            </button>
-          </div>
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.nativeName}
+                </option>
+              ))}
+            </select>
+          </label>
 
           <button
             type="button"
-            className={`status-pill ${apiConfigured ? 'ready' : 'missing'}`}
-            onClick={onOpenSettings}
-            title={t.settings}
-          >
-            {apiConfigured ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
-            <span>{apiConfigured ? `${t.apiReady} · ${activeProviderLabel}` : t.apiMissing}</span>
-          </button>
-
-          <button
-            type="button"
-            className="icon-action-btn"
-            onClick={onOpenDatabase}
-            aria-label={t.database}
-          >
-            <Database size={16} />
-            <span className="btn-label-desktop">{t.database}</span>
-            {dbTotalCount > 0 && <span className="count-badge neutral">{dbTotalCount}</span>}
-          </button>
-
-          <button
-            type="button"
-            className="icon-action-btn"
+            className="nav-btn"
             onClick={onOpenHistory}
             aria-label={t.history}
           >
             <History size={16} />
             <span className="btn-label-desktop">{t.history}</span>
-            {historyCount > 0 && <span className="count-badge">{historyCount}</span>}
+            {historyCount > 0 && <span className="nav-count">{historyCount}</span>}
           </button>
 
           <button
             type="button"
-            className="icon-action-btn"
-            onClick={onOpenSettings}
-            aria-label={t.settings}
+            className="nav-btn"
+            onClick={onOpenDatabase}
+            aria-label={t.database}
           >
-            <Settings size={16} />
-            <span className="btn-label-desktop">{t.settings}</span>
+            <Database size={16} />
+            <span className="btn-label-desktop">{t.database}</span>
           </button>
-        </div>
+
+          {!apiConfigured ? (
+            <button
+              type="button"
+              className="status-pill missing"
+              onClick={onOpenSettings}
+              title={t.settings}
+            >
+              <AlertCircle size={14} />
+              <span>{t.apiMissing}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="nav-btn icon-only"
+              onClick={onOpenSettings}
+              aria-label={t.settings}
+              title={t.settings}
+            >
+              <Settings size={16} />
+            </button>
+          )}
+        </nav>
       </div>
     </header>
   );

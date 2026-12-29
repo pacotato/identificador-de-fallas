@@ -1,9 +1,10 @@
 services:
   - type: web
-    name: fallaid-valencia
+    name: reconocedor-de-fallas
     runtime: node
+    region: frankfurt
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: npm install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:

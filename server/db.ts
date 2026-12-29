@@ -19,8 +19,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 const dataDir = path.join(projectRoot, 'data');
-const dbPath = path.join(dataDir, 'fallaid.db');
-const seedPath = path.join(projectRoot, 'seed', 'fallaid-seed.json.gz');
+const dbPath = path.join(dataDir, 'reconocedor-de-fallas.db');
+const seedPath = path.join(projectRoot, 'seed', 'reconocedor-de-fallas-seed.json.gz');
 
 const VALENCIA_GRANDES_URL =
   'https://geoportal.valencia.es/server/rest/services/OPENDATA/Turismo/MapServer/215/query?where=1=1&outFields=*&f=geojson';
@@ -1292,7 +1292,7 @@ interface SeedSnapshot {
 
 /**
  * Exports the current local SQLite catalogs & visual reference signatures to a compact gzipped file
- * (`seed/fallaid-seed.json.gz`) so Render free deployments boot already pre-indexed in <1 second.
+ * (`seed/reconocedor-de-fallas-seed.json.gz`) so Render free deployments boot already pre-indexed in <1 second.
  */
 export function exportSeedSnapshot(): {
   path: string;
@@ -1333,7 +1333,7 @@ export function exportSeedSnapshot(): {
 }
 
 /**
- * Loads `seed/fallaid-seed.json.gz` automatically on startup if the SQLite database is fresh/empty
+ * Loads `seed/reconocedor-de-fallas-seed.json.gz` automatically on startup if the SQLite database is fresh/empty
  * (e.g. fresh deploy or wake-up on Render's free tier).
  */
 export function loadSeedSnapshotIfEmpty(): boolean {
@@ -1436,7 +1436,7 @@ export function loadSeedSnapshotIfEmpty(): boolean {
     return true;
   } catch (err) {
     db.exec('ROLLBACK');
-    console.warn('[FallaID Seed] Error cargando snapshot:', err);
+    console.warn('[Reconocedor de Fallas Seed] Error cargando snapshot:', err);
     return false;
   }
 }

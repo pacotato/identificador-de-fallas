@@ -96,6 +96,111 @@ function isValidVisualSignature(sig: unknown): sig is VisualSignature {
   );
 }
 
+function localMatchText(lang: Language) {
+  const map: Record<
+    Language,
+    {
+      archiveClue: (s: number) => string;
+      archiveSummary: (s: number) => string;
+      refIncomplete: string;
+      refClue: (s: number, title: string, src: string) => string;
+      refSummary: (src: string, s: number) => string;
+      refAlt: (s: number | undefined, src: string) => string;
+      gpsUncertain: string;
+      gpsClue: (m: number, c: string) => string;
+      gpsDate: (y: number) => string;
+      gpsSummary: string;
+      gpsAlt: (m: number, cat: string) => string;
+    }
+  > = {
+    es: {
+      archiveClue: (s) => `Coincidencia visual directa (${s}%) con tu archivo local.`,
+      archiveSummary: (s) => `Identificada al instante desde tu archivo local (${s}% de similitud).`,
+      refIncomplete: 'La coincidencia visual local no incluye todos los campos. Puedes reanalizar con IA.',
+      refClue: (s, t, src) => `Coincidencia visual (${s}%) con «${t}» en ${src}.`,
+      refSummary: (src, s) => `Encontrada en el catálogo visual local (${src}, ${s}% de similitud).`,
+      refAlt: (s, src) => `Coincidencia visual (${s ?? '?'}%) en ${src}.`,
+      gpsUncertain:
+        'Comisión identificada por GPS, pero el año no coincide con el catálogo vigente; dejamos el artista sin confirmar.',
+      gpsClue: (m, c) => `Ubicación GPS a ${m} m de ${c} (Open Data València).`,
+      gpsDate: (y) => `Fecha de captura del año ${y}.`,
+      gpsSummary: 'Identificación basada en el catálogo oficial Open Data de València y el GPS de la foto.',
+      gpsAlt: (m, cat) => `Comisión oficial a ${m} m (${cat}).`,
+    },
+    va: {
+      archiveClue: (s) => `Coincidència visual directa (${s}%) amb el teu arxiu local.`,
+      archiveSummary: (s) => `Identificada a l’instant des del teu arxiu local (${s}% de similitud).`,
+      refIncomplete: 'La coincidència visual local no inclou tots els camps. Pots reanalitzar amb IA.',
+      refClue: (s, t, src) => `Coincidència visual (${s}%) amb «${t}» en ${src}.`,
+      refSummary: (src, s) => `Trobada en el catàleg visual local (${src}, ${s}% de similitud).`,
+      refAlt: (s, src) => `Coincidència visual (${s ?? '?'}%) en ${src}.`,
+      gpsUncertain:
+        'Comissió identificada per GPS, però l’any no coincidix amb el catàleg vigent; deixem l’artista sense confirmar.',
+      gpsClue: (m, c) => `Ubicació GPS a ${m} m de ${c} (Open Data València).`,
+      gpsDate: (y) => `Data de captura de l’any ${y}.`,
+      gpsSummary: 'Identificació basada en el catàleg oficial Open Data de València i el GPS de la foto.',
+      gpsAlt: (m, cat) => `Comissió oficial a ${m} m (${cat}).`,
+    },
+    en: {
+      archiveClue: (s) => `Direct visual match (${s}%) with your local archive.`,
+      archiveSummary: (s) => `Instantly identified from your local visual archive (${s}% match).`,
+      refIncomplete: 'The local visual match is missing some fields. You can re-analyze with AI.',
+      refClue: (s, t, src) => `Visual match (${s}%) with "${t}" in ${src}.`,
+      refSummary: (src, s) => `Found in our local visual catalog (${src}, ${s}% similarity).`,
+      refAlt: (s, src) => `Visual match (${s ?? '?'}%) in ${src}.`,
+      gpsUncertain:
+        'Commission matched via GPS, but the year does not match the current catalog; artist left unconfirmed.',
+      gpsClue: (m, c) => `GPS location ${m} m from ${c} (Open Data València).`,
+      gpsDate: (y) => `Photo capture date from ${y}.`,
+      gpsSummary: 'Identified using València Open Data official catalog and photo GPS metadata.',
+      gpsAlt: (m, cat) => `Official commission ${m} m away (${cat}).`,
+    },
+    fr: {
+      archiveClue: (s) => `Correspondance visuelle directe (${s} %) avec votre archive locale.`,
+      archiveSummary: (s) => `Identifiée instantanément depuis votre archive visuelle locale (${s} %).`,
+      refIncomplete: 'La correspondance locale ne contient pas tous les champs. Vous pouvez réanalyser avec l’IA.',
+      refClue: (s, t, src) => `Correspondance visuelle (${s} %) avec « ${t} » dans ${src}.`,
+      refSummary: (src, s) => `Trouvée dans le catalogue visuel local (${src}, ${s} % de similarité).`,
+      refAlt: (s, src) => `Correspondance visuelle (${s ?? '?'} %) dans ${src}.`,
+      gpsUncertain:
+        'Commission identifiée par GPS, mais l’année diffère du catalogue actuel ; l’artiste reste non confirmé.',
+      gpsClue: (m, c) => `Position GPS à ${m} m de ${c} (Open Data València).`,
+      gpsDate: (y) => `Date de prise de vue en ${y}.`,
+      gpsSummary: 'Identification basée sur le catalogue Open Data de València et les données GPS.',
+      gpsAlt: (m, cat) => `Commission officielle à ${m} m (${cat}).`,
+    },
+    de: {
+      archiveClue: (s) => `Direkte visuelle Übereinstimmung (${s} %) mit Ihrem lokalen Archiv.`,
+      archiveSummary: (s) => `Sofort anhand Ihres lokalen Bildarchivs erkannt (${s} % Ähnlichkeit).`,
+      refIncomplete: 'Der lokale Treffer enthält nicht alle Felder. Sie können mit KI neu analysieren.',
+      refClue: (s, t, src) => `Visueller Treffer (${s} %) mit „${t}“ in ${src}.`,
+      refSummary: (src, s) => `Im lokalen Bildkatalog gefunden (${src}, ${s} % Ähnlichkeit).`,
+      refAlt: (s, src) => `Visueller Treffer (${s ?? '?'} %) in ${src}.`,
+      gpsUncertain:
+        'Kommission per GPS erkannt, aber das Jahr weicht vom aktuellen Katalog ab; Künstler bleibt unbestätigt.',
+      gpsClue: (m, c) => `GPS-Standort ${m} m von ${c} entfernt (Open Data València).`,
+      gpsDate: (y) => `Aufnahmedatum aus dem Jahr ${y}.`,
+      gpsSummary: 'Identifikation anhand des offiziellen Open-Data-Katalogs von València und der GPS-Daten.',
+      gpsAlt: (m, cat) => `Offizielle Kommission in ${m} m Entfernung (${cat}).`,
+    },
+    it: {
+      archiveClue: (s) => `Corrispondenza visiva diretta (${s}%) con il tuo archivio locale.`,
+      archiveSummary: (s) => `Identificata all’istante dal tuo archivio visivo locale (${s}% di somiglianza).`,
+      refIncomplete: 'La corrispondenza locale non include tutti i campi. Puoi rianalizzare con l’IA.',
+      refClue: (s, t, src) => `Corrispondenza visiva (${s}%) con «${t}» in ${src}.`,
+      refSummary: (src, s) => `Trovata nel catalogo visivo locale (${src}, ${s}% di somiglianza).`,
+      refAlt: (s, src) => `Corrispondenza visiva (${s ?? '?'}%) in ${src}.`,
+      gpsUncertain:
+        'Commissione identificata via GPS, ma l’anno non coincide con il catalogo attuale; artista non confermato.',
+      gpsClue: (m, c) => `Posizione GPS a ${m} m da ${c} (Open Data València).`,
+      gpsDate: (y) => `Data di scatto dell’anno ${y}.`,
+      gpsSummary: 'Identificazione basata sul catalogo Open Data di València e sui dati GPS della foto.',
+      gpsAlt: (m, cat) => `Commissione ufficiale a ${m} m (${cat}).`,
+    },
+  };
+  return map[lang] ?? map.es;
+}
+
 function buildLocalArchiveIdentification(
   match: ArchivedFalla,
   nearbyCommissions: NearbyCommission[],
@@ -103,7 +208,7 @@ function buildLocalArchiveIdentification(
   language: Language
 ): FallaIdentification {
   const similarity = match.similarity ?? 92;
-  const isVa = language === 'va';
+  const copy = localMatchText(language);
   return {
     isFalla: true,
     year: match.year,
@@ -123,15 +228,8 @@ function buildLocalArchiveIdentification(
     },
     uncertainNotice: null,
     catalogCrossCheck: null,
-    visualClues: [
-      isVa
-        ? `Coincidència visual directa (${similarity}%) amb una falla ja verificada en la teua base de dades local SQLite.`
-        : `Coincidencia visual directa (${similarity}%) con una falla ya verificada en tu base de datos local SQLite.`,
-      ...(match.notes ? [match.notes] : []),
-    ],
-    summary: isVa
-      ? `Identificada a l'instant i sense consumir cap token d'IA gràcies al teu arxiu visual local (${similarity}% de similitud).`
-      : `Identificada al instante y sin consumir ningún token de IA gracias a tu archivo visual local (${similarity}% de similitud).`,
+    visualClues: [copy.archiveClue(similarity), ...(match.notes ? [match.notes] : [])],
+    summary: copy.archiveSummary(similarity),
     alternatives: [],
     sources: [],
     nearbyCommissions: nearbyCommissions.length > 0 ? nearbyCommissions : undefined,
@@ -153,13 +251,13 @@ function buildReferenceCatalogIdentification(
   language: Language
 ): FallaIdentification {
   const similarity = match.similarity ?? 90;
-  const isVa = language === 'va';
+  const copy = localMatchText(language);
   const sourceLabel =
     match.source === 'valencia_boceto'
-      ? 'Catálogo de Bocetos Oficiales (Ajuntament de València)'
+      ? 'Open Data València'
       : match.source === 'flickr'
-        ? 'Banco Público de Fotos (Flickr)'
-        : 'Banco de Fotos de Fallas (Wikimedia Commons)';
+        ? 'Flickr'
+        : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -176,29 +274,16 @@ function buildReferenceCatalogIdentification(
       artist: match.artist ? (similarity >= 91 ? 'confirmado' : 'probable') : 'desconocido',
       commission: match.commission ? (similarity >= 91 ? 'confirmado' : 'probable') : 'desconocido',
     },
-    uncertainNotice:
-      !match.artist || !match.commission || !match.year
-        ? isVa
-          ? 'La coincidència visual en el banc de referència no inclou tots els camps (any, artista o comissió). Polsa «Reanalitzar amb IA» per a completar-los amb rigor.'
-          : 'La coincidencia visual en el banco de referencia no incluye todos los campos (año, artista o comisión). Pulsa «Reanalizar con IA» para completarlos con rigor.'
-        : null,
+    uncertainNotice: !match.artist || !match.commission || !match.year ? copy.refIncomplete : null,
     catalogCrossCheck: null,
-    visualClues: [
-      isVa
-        ? `Coincidència visual (${similarity}%) amb «${match.title}» en ${sourceLabel}.`
-        : `Coincidencia visual (${similarity}%) con «${match.title}» en ${sourceLabel}.`,
-    ],
-    summary: isVa
-      ? `Imatge trobada directament en el nostre catàleg visual gratuït (${sourceLabel}) amb un ${similarity}% de similitud i 0 tokens consumits.`
-      : `Imagen encontrada directamente en nuestro catálogo visual gratuito (${sourceLabel}) con un ${similarity}% de similitud y 0 tokens consumidos.`,
+    visualClues: [copy.refClue(similarity, match.title, sourceLabel)],
+    summary: copy.refSummary(sourceLabel, similarity),
     alternatives: allRefMatches.slice(1, 3).map((m) => ({
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
       motto: m.motto,
-      reason: isVa
-        ? `Coincidència visual (${m.similarity}%) en ${m.source}.`
-        : `Coincidencia visual (${m.similarity}%) en ${m.source}.`,
+      reason: copy.refAlt(m.similarity, m.source),
     })),
     sources: [{ title: match.title, url: match.pageUrl }],
     referenceMatches: allRefMatches,
@@ -222,7 +307,7 @@ function buildLocalGpsFallbackIdentification(
 ): FallaIdentification {
   const best = nearby[0];
   const sameYearAsCatalog = Boolean(exifYear && best.year && exifYear === best.year);
-  const isVa = language === 'va';
+  const copy = localMatchText(language);
 
   return {
     isFalla: true,
@@ -240,35 +325,19 @@ function buildLocalGpsFallbackIdentification(
       artist: sameYearAsCatalog && best.artist ? 'confirmado' : 'desconocido',
       commission: best.distanceMeters <= 45 ? 'confirmado' : 'probable',
     },
-    uncertainNotice: sameYearAsCatalog
-      ? null
-      : isVa
-        ? 'Hem identificat la comissió per GPS (Open Data València), però com que l’any no coincidix amb el catàleg vigent, deixem l’artista sense confirmar per a no cometre errors.'
-        : 'Hemos identificado la comisión por GPS (Open Data València), pero como el año no coincide con el catálogo vigente, dejamos el artista sin confirmar para no cometer errores.',
+    uncertainNotice: sameYearAsCatalog ? null : copy.gpsUncertain,
     catalogCrossCheck: null,
     visualClues: [
-      isVa
-        ? `Ubicació GPS EXIF a ${best.distanceMeters} metres de la demarcació oficial de ${best.commission} (Open Data Ajuntament de València).`
-        : `Ubicación GPS EXIF a ${best.distanceMeters} metros de la demarcación oficial de ${best.commission} (Open Data Ayuntamiento de València).`,
-      ...(exifYear
-        ? [
-            isVa
-              ? `Data EXIF de captura de l'any ${exifYear}.`
-              : `Fecha EXIF de captura del año ${exifYear}.`,
-          ]
-        : []),
+      copy.gpsClue(best.distanceMeters, best.commission),
+      ...(exifYear ? [copy.gpsDate(exifYear)] : []),
     ],
-    summary: isVa
-      ? `Identificació 100% gratuïta basada en el catàleg oficial d'Open Data de l'Ajuntament de València i les metadades GPS de la foto.`
-      : `Identificación 100% gratuita basada en el catálogo oficial de Open Data del Ayuntamiento de València y los metadatos GPS de la foto.`,
+    summary: copy.gpsSummary,
     alternatives: nearby.slice(1, 4).map((c) => ({
       year: exifYear ?? c.year,
       artist: exifYear && c.year === exifYear ? c.artist : null,
       commission: c.commission,
       motto: exifYear && c.year === exifYear ? c.motto : null,
-      reason: isVa
-        ? `Comissió oficial a ${c.distanceMeters} m (${c.category}).`
-        : `Comisión oficial a ${c.distanceMeters} m (${c.category}).`,
+      reason: copy.gpsAlt(c.distanceMeters, c.category),
     })),
     sources: [
       {
@@ -289,7 +358,7 @@ function buildLocalGpsFallbackIdentification(
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'fallaid-valencia' });
+  res.json({ ok: true, service: 'reconocedor-de-fallas' });
 });
 
 app.get('/api/config', (_req, res) => {
@@ -487,7 +556,11 @@ app.post('/api/identify', async (req, res) => {
         ? body.mimeType.toLowerCase()
         : 'image/jpeg';
 
-    const language: Language = body.language === 'va' ? 'va' : 'es';
+    const VALID_LANGUAGES = new Set<Language>(['es', 'va', 'en', 'fr', 'de', 'it']);
+    const language: Language =
+      typeof body.language === 'string' && VALID_LANGUAGES.has(body.language as Language)
+        ? (body.language as Language)
+        : 'es';
     const dbStats = getDatabaseStats();
     const localImagesChecked = dbStats.archivedCount + dbStats.referenceTotal;
 
@@ -751,7 +824,7 @@ if (fs.existsSync(distDir)) {
 if (loadSeedSnapshotIfEmpty()) {
   const seeded = getDatabaseStats();
   console.log(
-    `[FallaID Seed] Base pre-indexada cargada: ${seeded.referenceTotal} imágenes, ${seeded.officialCount} Open Data, ${seeded.historicalCount} históricas.`
+    `[Reconocedor de Fallas Seed] Base pre-indexada cargada: ${seeded.referenceTotal} imágenes, ${seeded.officialCount} Open Data, ${seeded.historicalCount} históricas.`
   );
 }
 
@@ -761,12 +834,12 @@ if (initialStats.officialCount === 0) {
   syncValenciaOpenData()
     .then((stats) => {
       console.log(
-        `[FallaID OpenData] Catálogo oficial sincronizado: ${stats.officialCount} fallas.`
+        `[Reconocedor de Fallas OpenData] Catálogo oficial sincronizado: ${stats.officialCount} fallas.`
       );
     })
     .catch((err) => {
       console.warn(
-        `[FallaID OpenData] Aviso: ${err instanceof Error ? err.message : String(err)}`
+        `[Reconocedor de Fallas OpenData] Aviso: ${err instanceof Error ? err.message : String(err)}`
       );
     });
 }
@@ -774,16 +847,16 @@ if (initialStats.historicalCount === 0) {
   syncWikipediaHistoricalCatalog()
     .then((res) => {
       console.log(
-        `[FallaID Histórico] Catálogo histórico Wikipedia sincronizado: ${res.imported} fallas (1887–2026).`
+        `[Reconocedor de Fallas Histórico] Catálogo histórico Wikipedia sincronizado: ${res.imported} fallas (1887–2026).`
       );
     })
     .catch((err) => {
       console.warn(
-        `[FallaID Histórico] Aviso: ${err instanceof Error ? err.message : String(err)}`
+        `[Reconocedor de Fallas Histórico] Aviso: ${err instanceof Error ? err.message : String(err)}`
       );
     });
 }
 
 app.listen(PORT, () => {
-  console.log(`[FallaID API] Servidor escuchando en http://localhost:${PORT}`);
+  console.log(`[Reconocedor de Fallas API] Servidor escuchando en http://localhost:${PORT}`);
 });

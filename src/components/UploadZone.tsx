@@ -122,10 +122,9 @@ export function UploadZone({
             }}
           >
             <div className="dropzone-icon">
-              <ImagePlus size={28} strokeWidth={1.8} />
+              <ImagePlus size={26} strokeWidth={1.7} />
             </div>
             <h2 className="dropzone-title">{t.dropTitle}</h2>
-            <p className="dropzone-subtitle">{t.dropSubtitle}</p>
 
             <div className="dropzone-buttons" onClick={(e) => e.stopPropagation()}>
               <button
@@ -146,28 +145,20 @@ export function UploadZone({
               </button>
             </div>
 
-            <span className="paste-hint">{t.pasteHint}</span>
+            <span className="paste-hint">{t.dropSubtitle}</span>
           </div>
 
-          <div className="examples-block">
-            <span className="examples-label">{t.sampleSectionTitle}</span>
-            <div className="examples-grid">
+          <div className="examples-inline">
+            <span className="examples-inline-label">{t.sampleSectionTitle}:</span>
+            <div className="examples-pills">
               {examples.map((ex) => (
                 <button
                   key={ex.id}
                   type="button"
-                  className="example-chip"
+                  className="example-pill"
                   onClick={() => onSelectExample(ex)}
                 >
-                  <span
-                    className="example-dot"
-                    style={{ backgroundColor: ex.accent }}
-                    aria-hidden="true"
-                  />
-                  <span className="example-chip-text">
-                    <strong>{ex.label}</strong>
-                    <small>{ex.subtitle}</small>
-                  </span>
+                  {ex.label}
                 </button>
               ))}
             </div>
@@ -177,44 +168,33 @@ export function UploadZone({
         <div className="preview-stage">
           <div className="preview-frame">
             <img src={image.previewUrl} alt={image.fileName} className="preview-img" />
-            <div className="preview-overlay-top">
-              <span className="file-pill">
-                {image.fileName} · {image.width}×{image.height}
-              </span>
-            </div>
           </div>
 
           {image.exif && (
-            <div className="exif-card">
-              <div className="exif-info">
-                <span className="exif-title">{t.exifDetected}</span>
-                <div className="exif-badges">
+            <label className="exif-row">
+              <input
+                type="checkbox"
+                checked={useExifHints}
+                onChange={(e) => onUseExifHintsChange(e.target.checked)}
+                disabled={isAnalyzing}
+              />
+              <span className="exif-row-content">
+                <span className="exif-row-label">{t.exifToggleLabel}</span>
+                <span className="exif-row-meta">
                   {image.exif.dateTaken && (
-                    <span className="exif-badge">
-                      <Calendar size={13} />
-                      {image.exif.dateTaken}
+                    <span>
+                      <Calendar size={12} /> {image.exif.dateTaken}
                     </span>
                   )}
                   {typeof image.exif.latitude === 'number' &&
                     typeof image.exif.longitude === 'number' && (
-                      <span className="exif-badge">
-                        <MapPin size={13} />
-                        {t.exifGpsLabel}: {image.exif.latitude.toFixed(4)},{' '}
-                        {image.exif.longitude.toFixed(4)}
+                      <span>
+                        <MapPin size={12} /> {t.exifGpsLabel}
                       </span>
                     )}
-                </div>
-              </div>
-              <label className="checkbox-inline">
-                <input
-                  type="checkbox"
-                  checked={useExifHints}
-                  onChange={(e) => onUseExifHintsChange(e.target.checked)}
-                  disabled={isAnalyzing}
-                />
-                <span>{t.exifToggleLabel}</span>
-              </label>
-            </div>
+                </span>
+              </span>
+            </label>
           )}
 
           <div className="hint-field">
@@ -252,21 +232,21 @@ export function UploadZone({
                   )}
                 </button>
                 {!isAnalyzing && (
-                  <div className="post-photo-actions">
+                  <div className="subtle-actions-row">
                     <button
                       type="button"
-                      className="btn btn-secondary btn-sm"
+                      className="text-action-btn"
                       onClick={() => fileInputRef.current?.click()}
                     >
-                      <RefreshCw size={14} />
+                      <RefreshCw size={13} />
                       {t.changePhoto}
                     </button>
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm danger-text"
+                      className="text-action-btn danger-text"
                       onClick={onClearImage}
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={13} />
                       {t.clearPhoto}
                     </button>
                   </div>
@@ -275,11 +255,7 @@ export function UploadZone({
             ) : (
               <>
                 {canReanalyzeWithChanges && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={onAnalyze}
-                  >
+                  <button type="button" className="btn btn-primary" onClick={onAnalyze}>
                     <Sparkles size={16} />
                     {t.reanalyzeWithNewHint}
                   </button>
@@ -290,14 +266,10 @@ export function UploadZone({
                     className={`btn ${canReanalyzeWithChanges ? 'btn-secondary' : 'btn-primary'}`}
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    <Upload size={16} />
+                    <Upload size={15} />
                     {t.uploadAnotherPhoto}
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={onClearImage}
-                  >
+                  <button type="button" className="btn btn-secondary" onClick={onClearImage}>
                     <Trash2 size={15} />
                     {t.clearPhoto}
                   </button>

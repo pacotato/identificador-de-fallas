@@ -47,16 +47,21 @@ export function SettingsModal({
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>{t.settingsTitle}</h2>
-          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
-            <X size={18} />
+          <button
+            type="button"
+            className="icon-close-btn"
+            onClick={onClose}
+            aria-label={t.closeLabel}
+          >
+            <X size={17} />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="modal-body">
           <div className="free-badge-box">
-            <Sparkles size={16} />
+            <Sparkles size={15} />
             <div>
-              <strong>Google Gemini (100% gratuito · Google AI Studio)</strong>
+              <strong>{t.settingsGeminiTitle}</strong>
               <small>{t.settingsGeminiDesc}</small>
             </div>
           </div>
@@ -76,7 +81,7 @@ export function SettingsModal({
             </select>
           </div>
 
-          <div className="form-group toggle-box">
+          <div className="form-group">
             <label className="checkbox-row">
               <input
                 type="checkbox"
@@ -87,7 +92,7 @@ export function SettingsModal({
               />
               <span>
                 <strong className="inline-icon-label">
-                  <Globe size={14} />
+                  <Globe size={13} />
                   {t.settingsGrounding}
                 </strong>
                 <small>{t.settingsGroundingHelp}</small>
@@ -97,12 +102,12 @@ export function SettingsModal({
 
           <div className="form-group">
             <label htmlFor="api-key-input" className="inline-icon-label">
-              <KeyRound size={14} />
+              <KeyRound size={13} />
               {t.settingsApiKey}
             </label>
             {serverHasGeminiKey && (
               <div className="server-key-ok">
-                <CheckCircle2 size={14} />
+                <CheckCircle2 size={13} />
                 <span>{t.settingsApiKeyServerOk}</span>
               </div>
             )}
@@ -123,22 +128,21 @@ export function SettingsModal({
                 onClick={() => setShowKey((s) => !s)}
                 aria-label="Toggle visibility"
               >
-                {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
             <p className="field-help">{t.settingsApiKeyHelp}</p>
           </div>
 
-          {/* Free SerpApi Google Lens reverse image search */}
           <div className="form-group serpapi-box">
             <label htmlFor="serpapi-key-input" className="inline-icon-label">
-              <ScanSearch size={14} />
+              <ScanSearch size={13} />
               {t.settingsSerpApiTitle}
             </label>
             <p className="field-help">{t.settingsSerpApiHelp}</p>
             {serverHasSerpKey && (
               <div className="server-key-ok">
-                <CheckCircle2 size={14} />
+                <CheckCircle2 size={13} />
                 <span>{t.settingsApiKeyServerOk}</span>
               </div>
             )}
@@ -159,7 +163,7 @@ export function SettingsModal({
                 onClick={() => setShowSerpKey((s) => !s)}
                 aria-label="Toggle visibility"
               >
-                {showSerpKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                {showSerpKey ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
             <label className="checkbox-row">

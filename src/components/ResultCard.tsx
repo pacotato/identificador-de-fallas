@@ -1,25 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  Award,
   BookmarkPlus,
-  Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
-  Database,
-  Eye,
   ExternalLink,
-  Globe,
-  HelpCircle,
-  Image as ImageIcon,
-  Landmark,
-  MapPin,
-  Palette,
-  Quote,
   RefreshCw,
   RotateCcw,
-  ScanSearch,
   Share2,
   ShieldAlert,
   Sparkles,
@@ -97,15 +86,14 @@ export function ResultCard({
 
   const buildShareText = () => {
     const lines = [
-      `FallaID · Ficha de monumento`,
-      `${t.resultYear}: ${yearDisplay} (${t.certaintyLabels[certainty.year]})`,
-      `${t.resultArtist}: ${result.artist ?? t.unconfirmed} (${t.certaintyLabels[certainty.artist]})`,
-      `${t.resultCommission}: ${result.commission ?? t.unconfirmed} (${t.certaintyLabels[certainty.commission]})`,
+      t.appName,
+      `${t.resultYear}: ${yearDisplay}`,
+      `${t.resultArtist}: ${result.artist ?? t.unconfirmed}`,
+      `${t.resultCommission}: ${result.commission ?? t.unconfirmed}`,
     ];
     if (result.motto) lines.push(`${t.mottoLabel}: «${result.motto}»`);
     if (result.section) lines.push(`${t.sectionLabel}: ${result.section}`);
     if (result.award) lines.push(`${t.awardLabel}: ${result.award}`);
-    if (result.summary) lines.push('', result.summary);
     return lines.join('\n');
   };
 
@@ -123,10 +111,10 @@ export function ResultCard({
     const text = buildShareText();
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
-        await navigator.share({ title: 'FallaID · Falla de València', text });
+        await navigator.share({ title: t.appName, text });
         return;
       } catch {
-        // User cancelled or unsupported; fallback to WhatsApp
+        // Fallback to WhatsApp
       }
     }
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
@@ -150,7 +138,7 @@ export function ResultCard({
       setSavedArchive(true);
       setShowArchiveForm(false);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'No se pudo guardar en el archivo.');
+      setSaveError(err instanceof Error ? err.message : t.saveErrorFallback);
     } finally {
       setSavingArchive(false);
     }
@@ -160,104 +148,114 @@ export function ResultCard({
     return (
       <section className="panel result-panel not-falla-card">
         <div className="not-falla-icon">
-          <ShieldAlert size={28} />
+          <ShieldAlert size={26} />
         </div>
         <h2>{t.notFallaTitle}</h2>
         <p>{result.nonFallaReason || t.notFallaFallback}</p>
         <button type="button" className="btn btn-primary" onClick={onNewAnalysis}>
-          <RotateCcw size={16} />
+          <RotateCcw size={15} />
           {t.newAnalysis}
         </button>
       </section>
     );
   }
 
+  // Merge strictly relevant links cleanly without duplication
+  const relatedLinks: Array<{ title: string; url: string; source?: string; specialist?: boolean }> = [];
+  const seenUrls = new Set<string>();
+  for (const m of result.lensMatches ?? []) {
+    if (!seenUrls.has(m.link)) {
+      seenUrls.add(m.link);
+      relatedLinks.push({
+        title: m.title,
+        url: m.link,
+        source: m.source,
+        specialist: m.isSpecialistSource,
+      });
+    }
+  }
+  for (const s of result.sources) {
+    if (!seenUrls.has(s.url)) {
+      seenUrls.add(s.url);
+      relatedLinks.push({ title: s.title, url: s.url });
+    }
+  }
+
+  const showAlternativesUpfront = result.confidence === 'baja' && result.alternatives.length > 0;
+  const hasSecondaryDetails = Boolean(
+    result.visualClues.length > 0 ||
+      result.catalogCrossCheck ||
+      (!showAlternativesUpfront && result.alternatives.length > 0) ||
+      (result.referenceMatches && result.referenceMatches.length > 0) ||
+      (result.nearbyCommissions && result.nearbyCommissions.length > 0) ||
+      result.diagnostics
+  );
+
+  const canSaveToArchive = Boolean(
+    !isExample && image && onSaveToArchive && result.matchSource !== 'local_archive'
+  );
+
   return (
     <section className="panel result-panel">
       {isExample && (
-        <div className="example-banner">
-          <Sparkles size={15} />
+        <div className="subtle-banner info">
+          <Sparkles size={14} />
           <span>{t.exampleNotice}</span>
         </div>
       )}
 
-      {result.uncertainNotice && (
-        <div className={`honesty-banner ${result.confidence === 'baja' ? 'low' : 'medium'}`}>
-          <AlertTriangle size={17} className="notice-icon" />
-          <span>{result.uncertainNotice}</span>
-        </div>
-      )}
-
-      {result.catalogCrossCheck && (
-        <div className="crosscheck-banner">
-          <CheckCircle2 size={16} className="notice-icon" />
-          <span>{result.catalogCrossCheck}</span>
-        </div>
-      )}
-
+      {/* Minimal top status & actions */}
       <div className="result-topbar">
         <div className="result-badges">
           <span className={`confidence-pill ${result.confidence}`}>
             {t.confidenceNames[result.confidence]} · {result.confidenceScore}%
           </span>
-          <span className="meta-pill">{t.categoryNames[result.category]}</span>
-          <span className="meta-pill grounded">
-            <Database size={12} />
-            {t.matchSourceLabels[result.matchSource]}
-          </span>
-          {result.searchGrounded && (
-            <span className="meta-pill grounded">
-              <Globe size={12} />
-              {t.groundedBadge}
-            </span>
+          {result.category !== 'desconocido' && (
+            <span className="category-text">{t.categoryNames[result.category]}</span>
           )}
         </div>
 
         <div className="result-actions">
-          {(result.matchSource === 'local_archive' ||
-            result.matchSource === 'reference_catalog') &&
-            onForceAiReanalyze &&
-            image && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={onForceAiReanalyze}
-                disabled={isAnalyzing}
-              >
-                <RefreshCw size={14} className={isAnalyzing ? 'spin' : ''} />
-                {t.forceAiReanalyze}
-              </button>
-            )}
-          <button type="button" className="btn btn-ghost" onClick={handleCopy}>
-            {copied ? <Check size={15} /> : <Copy size={15} />}
-            {copied ? t.copiedCard : t.copyCard}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={handleCopy}>
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+            <span>{copied ? t.copiedCard : t.copyCard}</span>
           </button>
           <button
             type="button"
-            className="btn btn-ghost"
+            className="btn btn-ghost btn-sm"
             onClick={() => void handleShare()}
-            title="Compartir / WhatsApp"
+            title={t.shareCard}
+            aria-label={t.shareCard}
           >
-            <Share2 size={15} />
+            <Share2 size={14} />
           </button>
-          <button type="button" className="btn btn-secondary" onClick={onNewAnalysis}>
-            <RotateCcw size={15} />
-            {t.newAnalysis}
-          </button>
+          {!image && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onNewAnalysis}>
+              <RotateCcw size={14} />
+              {t.newAnalysis}
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Three primary requested answers with individual certainty indicators */}
+      {/* Single calm honesty notice if needed */}
+      {result.uncertainNotice && (
+        <div className={`subtle-banner ${result.confidence === 'baja' ? 'low' : 'medium'}`}>
+          <AlertTriangle size={15} className="notice-icon" />
+          <span>{result.uncertainNotice}</span>
+        </div>
+      )}
+
+      {/* The 3 Core Answers — clean editorial hierarchy */}
       <div className="pillars-grid">
         <article className="pillar-card year-pillar">
           <div className="pillar-head-row">
-            <div className="pillar-label">
-              <Calendar size={15} />
-              <span>{t.resultYear}</span>
-            </div>
-            <span className={`certainty-tag ${certainty.year}`}>
-              {t.certaintyLabels[certainty.year]}
-            </span>
+            <span className="pillar-label">{t.resultYear}</span>
+            {certainty.year !== 'confirmado' && (
+              <span className={`certainty-dot ${certainty.year}`}>
+                {t.certaintyLabels[certainty.year]}
+              </span>
+            )}
           </div>
           <div className={`pillar-value year-number ${result.year === null ? 'muted' : ''}`}>
             {yearDisplay}
@@ -269,13 +267,12 @@ export function ResultCard({
 
         <article className="pillar-card">
           <div className="pillar-head-row">
-            <div className="pillar-label">
-              <Palette size={15} />
-              <span>{t.resultArtist}</span>
-            </div>
-            <span className={`certainty-tag ${certainty.artist}`}>
-              {t.certaintyLabels[certainty.artist]}
-            </span>
+            <span className="pillar-label">{t.resultArtist}</span>
+            {certainty.artist !== 'confirmado' && (
+              <span className={`certainty-dot ${certainty.artist}`}>
+                {t.certaintyLabels[certainty.artist]}
+              </span>
+            )}
           </div>
           <div className={`pillar-value ${!result.artist ? 'muted' : ''}`}>
             {result.artist ?? t.unconfirmed}
@@ -284,20 +281,19 @@ export function ResultCard({
 
         <article className="pillar-card">
           <div className="pillar-head-row">
-            <div className="pillar-label">
-              <Landmark size={15} />
-              <span>{t.resultCommission}</span>
-            </div>
-            <span className={`certainty-tag ${certainty.commission}`}>
-              {t.certaintyLabels[certainty.commission]}
-            </span>
+            <span className="pillar-label">{t.resultCommission}</span>
+            {certainty.commission !== 'confirmado' && (
+              <span className={`certainty-dot ${certainty.commission}`}>
+                {t.certaintyLabels[certainty.commission]}
+              </span>
+            )}
           </div>
           <div className={`pillar-value ${!result.commission ? 'muted' : ''}`}>
             {result.commission ?? t.unconfirmed}
           </div>
           {(result.commissionNumber || result.neighborhood) && (
             <span className="pillar-sub">
-              {result.commissionNumber ? `Censo nº ${result.commissionNumber}` : ''}
+              {result.commissionNumber ? `${t.censusPrefix} ${result.commissionNumber}` : ''}
               {result.commissionNumber && result.neighborhood ? ' · ' : ''}
               {result.neighborhood ?? ''}
             </span>
@@ -305,74 +301,37 @@ export function ResultCard({
         </article>
       </div>
 
-      {/* Extra details strip */}
-      {(result.motto || result.section || result.award || result.neighborhood) && (
-        <div className="details-strip">
+      {/* Quiet inline metadata (Lema, Sección, Premio) */}
+      {(result.motto || result.section || result.award) && (
+        <dl className="meta-row">
           {result.motto && (
-            <div className="detail-item">
-              <span className="detail-label">
-                <Quote size={13} />
-                {t.mottoLabel}
-              </span>
-              <span className="detail-value motto-text">«{result.motto}»</span>
+            <div className="meta-item">
+              <dt>{t.mottoLabel}</dt>
+              <dd className="motto-text">«{result.motto}»</dd>
             </div>
           )}
           {result.section && (
-            <div className="detail-item">
-              <span className="detail-label">{t.sectionLabel}</span>
-              <span className="detail-value">{result.section}</span>
+            <div className="meta-item">
+              <dt>{t.sectionLabel}</dt>
+              <dd>{result.section}</dd>
             </div>
           )}
           {result.award && (
-            <div className="detail-item">
-              <span className="detail-label">
-                <Award size={13} />
-                {t.awardLabel}
-              </span>
-              <span className="detail-value award-text">{result.award}</span>
+            <div className="meta-item">
+              <dt>{t.awardLabel}</dt>
+              <dd className="award-text">{result.award}</dd>
             </div>
           )}
-          {result.neighborhood && !result.commissionNumber && (
-            <div className="detail-item">
-              <span className="detail-label">
-                <MapPin size={13} />
-                {t.neighborhoodLabel}
-              </span>
-              <span className="detail-value">{result.neighborhood}</span>
-            </div>
-          )}
-        </div>
+        </dl>
       )}
 
-      {/* Summary & visual clues */}
-      <div className="analysis-columns">
-        <div className="analysis-box">
-          <h3>{t.summaryTitle}</h3>
-          <p className="summary-text">{result.summary}</p>
-        </div>
+      {/* Clean summary directly on surface */}
+      {result.summary && <p className="summary-text">{result.summary}</p>}
 
-        {result.visualClues.length > 0 && (
-          <div className="analysis-box">
-            <h3>
-              <Eye size={16} />
-              {t.cluesTitle}
-            </h3>
-            <ul className="clues-list">
-              {result.visualClues.map((clue, index) => (
-                <li key={index}>{clue}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-
-      {/* Alternative candidates */}
-      {result.alternatives.length > 0 && (
+      {/* Candidates upfront ONLY when confidence is low */}
+      {showAlternativesUpfront && (
         <div className="sub-section">
-          <h3>
-            <HelpCircle size={16} />
-            {t.alternativesTitle}
-          </h3>
+          <h3 className="section-heading">{t.alternativesTitle}</h3>
           <div className="alternatives-grid">
             {result.alternatives.map((alt, idx) => (
               <div key={idx} className="alternative-card">
@@ -381,7 +340,6 @@ export function ResultCard({
                   {alt.year && <span className="alt-year">{alt.year}</span>}
                 </div>
                 {alt.artist && <div className="alt-artist">{alt.artist}</div>}
-                {alt.motto && <div className="alt-motto">«{alt.motto}»</div>}
                 {alt.reason && <p className="alt-reason">{alt.reason}</p>}
               </div>
             ))}
@@ -389,281 +347,260 @@ export function ResultCard({
         </div>
       )}
 
-      {/* Local Reference Image Bank matches (Wikimedia / Bocetos) */}
-      {result.referenceMatches && result.referenceMatches.length > 0 && (
+      {/* Strictly relevant pages for this falla (only when present) */}
+      {relatedLinks.length > 0 && (
         <div className="sub-section">
-          <h3>
-            <ImageIcon size={16} />
-            {t.referenceMatchesTitle}
-          </h3>
-          <div className="alternatives-grid">
-            {result.referenceMatches.slice(0, 4).map((ref) => (
-              <a
-                key={ref.id}
-                href={ref.pageUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ref-match-card"
-              >
-                <img src={ref.thumbUrl} alt={ref.title} className="ref-match-thumb" />
-                <div className="ref-match-info">
-                  <div className="alternative-head">
-                    <strong>{ref.commission ?? ref.title}</strong>
-                    {ref.similarity && <span className="alt-year">{ref.similarity}%</span>}
-                  </div>
-                  <div className="alt-artist">
-                    {ref.year ?? '—'} · {ref.source === 'wikimedia' ? 'Wikimedia' : 'Boceto'}
-                  </div>
-                </div>
-              </a>
+          <h3 className="section-heading">{t.lensMatchesTitle}</h3>
+          <ul className="clean-links-list">
+            {relatedLinks.slice(0, 4).map((item, idx) => (
+              <li key={idx}>
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="clean-link-row"
+                >
+                  <span className="clean-link-title">{item.title}</span>
+                  {item.source && <span className="clean-link-source">{item.source}</span>}
+                  <ExternalLink size={13} className="clean-link-icon" />
+                </a>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
 
-      {/* Nearby official València Open Data commissions (when GPS matched) */}
-      {result.nearbyCommissions && result.nearbyCommissions.length > 0 && (
-        <div className="sub-section">
-          <h3>
-            <MapPin size={16} />
-            {t.nearbyCommissionsTitle}
-          </h3>
-          <div className="alternatives-grid">
-            {result.nearbyCommissions.slice(0, 4).map((c) => (
-              <div key={c.id} className="alternative-card">
-                <div className="alternative-head">
-                  <strong>{c.commission}</strong>
-                  <span className="alt-year">{c.distanceMeters} m</span>
+      {/* Progressive Disclosure: Secondary details & Save action */}
+      <div className="result-secondary-bar">
+        {hasSecondaryDetails && (
+          <details className="details-disclosure">
+            <summary className="details-summary">
+              <span>{t.detailsToggle}</span>
+              <ChevronDown size={15} className="details-chevron" />
+            </summary>
+
+            <div className="details-body">
+              {result.catalogCrossCheck && (
+                <div className="crosscheck-inline">
+                  <CheckCircle2 size={14} />
+                  <span>{result.catalogCrossCheck}</span>
                 </div>
-                <div className="alt-artist">
-                  {c.category === 'infantil' ? 'Infantil' : 'Grande'} · Censo #{c.censoId}
-                  {c.section ? ` · Sec. ${c.section}` : ''}
+              )}
+
+              {result.visualClues.length > 0 && (
+                <div className="details-block">
+                  <h4>{t.cluesTitle}</h4>
+                  <ul className="clues-list">
+                    {result.visualClues.map((clue, index) => (
+                      <li key={index}>{clue}</li>
+                    ))}
+                  </ul>
                 </div>
-                {c.artist && (
-                  <p className="alt-reason">
-                    Catálogo {c.year ?? ''}: {c.artist}
-                    {c.motto ? ` («${c.motto}»)` : ''}
-                  </p>
+              )}
+
+              {!showAlternativesUpfront && result.alternatives.length > 0 && (
+                <div className="details-block">
+                  <h4>{t.alternativesTitle}</h4>
+                  <div className="alternatives-grid">
+                    {result.alternatives.map((alt, idx) => (
+                      <div key={idx} className="alternative-card">
+                        <div className="alternative-head">
+                          <strong>{alt.commission ?? t.unconfirmed}</strong>
+                          {alt.year && <span className="alt-year">{alt.year}</span>}
+                        </div>
+                        {alt.artist && <div className="alt-artist">{alt.artist}</div>}
+                        {alt.reason && <p className="alt-reason">{alt.reason}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {result.referenceMatches && result.referenceMatches.length > 0 && (
+                <div className="details-block">
+                  <h4>{t.referenceMatchesTitle}</h4>
+                  <div className="alternatives-grid">
+                    {result.referenceMatches.slice(0, 4).map((ref) => (
+                      <a
+                        key={ref.id}
+                        href={ref.pageUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ref-match-card"
+                      >
+                        <img src={ref.thumbUrl} alt={ref.title} className="ref-match-thumb" />
+                        <div className="ref-match-info">
+                          <div className="alternative-head">
+                            <strong>{ref.commission ?? ref.title}</strong>
+                            {ref.similarity && <span className="alt-year">{ref.similarity}%</span>}
+                          </div>
+                          <div className="alt-artist">{ref.year ?? '—'}</div>
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {result.nearbyCommissions && result.nearbyCommissions.length > 0 && (
+                <div className="details-block">
+                  <h4>{t.nearbyCommissionsTitle}</h4>
+                  <div className="alternatives-grid">
+                    {result.nearbyCommissions.slice(0, 4).map((c) => (
+                      <div key={c.id} className="alternative-card">
+                        <div className="alternative-head">
+                          <strong>{c.commission}</strong>
+                          <span className="alt-year">{c.distanceMeters} m</span>
+                        </div>
+                        <div className="alt-artist">
+                          {t.categoryNames[c.category]} · #{c.censoId}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {result.diagnostics && (
+                <div className="diagnostics-inline">
+                  <span>{t.matchSourceLabels[result.matchSource]}</span>
+                  <span>
+                    {t.diagLens}:{' '}
+                    {result.diagnostics.lensStatus === 'ok'
+                      ? result.diagnostics.lensMatchesCount
+                      : result.diagnostics.lensStatus === 'no_matches'
+                        ? t.diagLensNoMatches
+                        : t.diagLensSkipped}
+                  </span>
+                  <span>
+                    {t.diagSearch}:{' '}
+                    {result.diagnostics.geminiSearchUsed ? t.diagSearchOn : t.diagSearchOff}
+                  </span>
+                  <span>
+                    {t.diagLocalBank}: {result.diagnostics.localImagesChecked}
+                  </span>
+                  {result.diagnostics.detectivePassUsed && <span>{t.diagDetective}</span>}
+                  <span>{result.modelUsed}</span>
+                </div>
+              )}
+
+              {(result.matchSource === 'local_archive' ||
+                result.matchSource === 'reference_catalog') &&
+                onForceAiReanalyze &&
+                image && (
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={onForceAiReanalyze}
+                      disabled={isAnalyzing}
+                    >
+                      <RefreshCw size={13} className={isAnalyzing ? 'spin' : ''} />
+                      {t.forceAiReanalyze}
+                    </button>
+                  </div>
                 )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* SerpApi Google Lens reverse visual matches */}
-      {result.lensMatches && result.lensMatches.length > 0 && (
-        <div className="sub-section">
-          <h3>
-            <ScanSearch size={16} />
-            {t.lensMatchesTitle}
-          </h3>
-          <div className="lens-cards-list">
-            {result.lensMatches.slice(0, 8).map((m, idx) => (
-              <a
-                key={idx}
-                href={m.link}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`lens-match-row ${m.isSpecialistSource ? 'specialist' : ''}`}
-              >
-                <div className="lens-match-head">
-                  {m.isSpecialistSource && (
-                    <span className="specialist-pill">{t.specialistTag}</span>
-                  )}
-                  <strong>{m.title}</strong>
-                  {m.source && <span className="lens-source-domain">({m.source})</span>}
-                  <ExternalLink size={12} className="lens-ext-icon" />
-                </div>
-                {m.pageSnippet && <p className="lens-page-snippet">{m.pageSnippet}</p>}
-              </a>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Grounding web sources */}
-      {result.sources.length > 0 && (
-        <div className="sub-section">
-          <h3>
-            <Globe size={16} />
-            {t.sourcesTitle}
-          </h3>
-          <div className="sources-list">
-            {result.sources.map((src, idx) => (
-              <a
-                key={idx}
-                href={src.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="source-chip"
-              >
-                <span>{src.title}</span>
-                <ExternalLink size={12} />
-              </a>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Save / train local SQLite visual database */}
-      {!isExample && image && onSaveToArchive && result.matchSource !== 'local_archive' && (
-        <div className="archive-cta-box">
-          {savedArchive ? (
-            <div className="archive-saved-ok">
-              <Check size={16} />
-              <span>{t.savedToArchiveDone}</span>
             </div>
-          ) : !showArchiveForm ? (
-            <div className="archive-cta-row">
-              <div>
-                <strong>{t.saveToArchiveTitle}</strong>
-                <p>{t.saveToArchiveSubtitle}</p>
-              </div>
+          </details>
+        )}
+
+        {canSaveToArchive && (
+          <div className="archive-inline-area">
+            {savedArchive ? (
+              <span className="archive-saved-ok">
+                <Check size={14} />
+                {t.savedToArchiveDone}
+              </span>
+            ) : !showArchiveForm ? (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="text-action-btn"
                 onClick={() => setShowArchiveForm(true)}
               >
-                <BookmarkPlus size={15} />
-                {t.saveToArchiveButton}
+                <BookmarkPlus size={14} />
+                {t.saveToArchiveTitle}
               </button>
-            </div>
-          ) : (
-            <form onSubmit={handleArchiveSubmit} className="archive-edit-form">
-              <strong>{t.saveToArchiveTitle}</strong>
-              <div className="archive-form-grid">
-                <label>
-                  <span>{t.resultYear}</span>
-                  <input
-                    type="number"
-                    min="1850"
-                    max="2100"
-                    value={editYear}
-                    onChange={(e) => setEditYear(e.target.value)}
-                    placeholder="2024"
-                  />
-                </label>
-                <label>
-                  <span>{t.categoryLabel}</span>
-                  <select
-                    value={editCategory}
-                    onChange={(e) => setEditCategory(e.target.value as FallaCategory)}
+            ) : (
+              <form onSubmit={handleArchiveSubmit} className="archive-edit-form">
+                <p className="archive-form-hint">{t.saveToArchiveSubtitle}</p>
+                <div className="archive-form-grid">
+                  <label>
+                    <span>{t.resultYear}</span>
+                    <input
+                      type="number"
+                      min="1850"
+                      max="2100"
+                      value={editYear}
+                      onChange={(e) => setEditYear(e.target.value)}
+                      placeholder="2024"
+                    />
+                  </label>
+                  <label>
+                    <span>{t.categoryLabel}</span>
+                    <select
+                      value={editCategory}
+                      onChange={(e) => setEditCategory(e.target.value as FallaCategory)}
+                    >
+                      <option value="grande">{t.categoryNames.grande}</option>
+                      <option value="infantil">{t.categoryNames.infantil}</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>{t.resultCommission} *</span>
+                    <input
+                      type="text"
+                      required
+                      value={editCommission}
+                      onChange={(e) => setEditCommission(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t.resultArtist}</span>
+                    <input
+                      type="text"
+                      value={editArtist}
+                      onChange={(e) => setEditArtist(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t.mottoLabel}</span>
+                    <input
+                      type="text"
+                      value={editMotto}
+                      onChange={(e) => setEditMotto(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t.sectionLabel}</span>
+                    <input
+                      type="text"
+                      value={editSection}
+                      onChange={(e) => setEditSection(e.target.value)}
+                    />
+                  </label>
+                </div>
+                {saveError && <p className="archive-error">{saveError}</p>}
+                <div className="archive-form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setShowArchiveForm(false)}
                   >
-                    <option value="grande">{t.categoryNames.grande}</option>
-                    <option value="infantil">{t.categoryNames.infantil}</option>
-                  </select>
-                </label>
-                <label>
-                  <span>{t.resultCommission} *</span>
-                  <input
-                    type="text"
-                    required
-                    value={editCommission}
-                    onChange={(e) => setEditCommission(e.target.value)}
-                    placeholder="Ej. Convento Jerusalén - Matemático Marzal"
-                  />
-                </label>
-                <label>
-                  <span>{t.resultArtist}</span>
-                  <input
-                    type="text"
-                    value={editArtist}
-                    onChange={(e) => setEditArtist(e.target.value)}
-                    placeholder="Ej. David Sánchez Llongo"
-                  />
-                </label>
-                <label>
-                  <span>{t.mottoLabel}</span>
-                  <input
-                    type="text"
-                    value={editMotto}
-                    onChange={(e) => setEditMotto(e.target.value)}
-                    placeholder="Lema de la falla"
-                  />
-                </label>
-                <label>
-                  <span>{t.sectionLabel}</span>
-                  <input
-                    type="text"
-                    value={editSection}
-                    onChange={(e) => setEditSection(e.target.value)}
-                    placeholder="Sección Especial, 1ªA…"
-                  />
-                </label>
-              </div>
-              {saveError && <p className="archive-error">{saveError}</p>}
-              <div className="archive-form-actions">
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setShowArchiveForm(false)}
-                >
-                  {t.settingsClose}
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-sm"
-                  disabled={savingArchive}
-                >
-                  <BookmarkPlus size={14} />
-                  {t.saveToArchiveButton}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      )}
-
-      {/* Transparent diagnostics strip so the user sees every free source checked */}
-      {result.diagnostics && (
-        <div className="diagnostics-strip">
-          <span
-            className={`diag-pill ${
-              result.diagnostics.lensStatus === 'ok'
-                ? 'ok'
-                : result.diagnostics.lensStatus === 'error'
-                  ? 'err'
-                  : 'neutral'
-            }`}
-            title={result.diagnostics.lensError || ''}
-          >
-            Google Lens Fallas:{' '}
-            {result.diagnostics.lensStatus === 'ok'
-              ? `${result.diagnostics.lensMatchesCount} falleras (${result.diagnostics.lensEnrichedPages} páginas leídas)`
-              : result.diagnostics.lensStatus === 'no_matches'
-                ? '0 falleras'
-                : result.diagnostics.lensStatus === 'error'
-                  ? `Error (${result.diagnostics.lensError?.slice(0, 60) ?? 'SerpApi'})`
-                  : 'No usado'}
-          </span>
-          {result.diagnostics.detectivePassUsed && (
-            <span className="diag-pill ok">
-              Búsqueda por motivo: {result.diagnostics.detectiveCatalogHits ?? 0} en BD +{' '}
-              {result.diagnostics.detectiveWebHits ?? 0} en web fallera
-            </span>
-          )}
-          <span className={`diag-pill ${result.diagnostics.geminiSearchUsed ? 'ok' : 'neutral'}`}>
-            Google Search:{' '}
-            {result.diagnostics.geminiSearchUsed ? 'Activo' : 'Sin búsqueda (cuota gratuita)'}
-          </span>
-          <span className="diag-pill neutral">
-            Banco local: {result.diagnostics.localImagesChecked} fotos (0 tokens)
-          </span>
-          <span className={`diag-pill ${result.diagnostics.gpsNearbyCount > 0 ? 'ok' : 'neutral'}`}>
-            GPS Open Data:{' '}
-            {result.diagnostics.gpsNearbyCount > 0
-              ? `${result.diagnostics.gpsNearbyCount} cercanas`
-              : 'Sin GPS'}
-          </span>
-        </div>
-      )}
-
-      <footer className="result-footer">
-        <span>
-          {result.providerUsed === 'local' ? 'Local SQLite' : 'Google Gemini'} · {result.modelUsed}
-        </span>
-      </footer>
+                    {t.closeLabel}
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingArchive}
+                  >
+                    {t.saveToArchiveButton}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

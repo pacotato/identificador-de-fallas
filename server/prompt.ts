@@ -17,11 +17,26 @@ import type {
   ReferenceImageRecord,
 } from './types.js';
 
+const LANGUAGE_INSTRUCTIONS: Record<Language, string> = {
+  es: 'Redacta TODOS los textos descriptivos (summary, visualClues, alternatives.reason, nonFallaReason, section, award) en ESPAÑOL correcto y natural. Mantén los nombres propios oficiales de comisiones, artistas y lemas tal como se conocen oficialmente (respetando topónimos o lemas en valenciano cuando sea su forma oficial).',
+  va: 'Redacta TOTS els textos descriptius (summary, visualClues, alternatives.reason, nonFallaReason, section, award) en VALENCIÀ correcte i natural. Mantín els noms propis oficials de comissions, artistes i lemes tal com es coneixen oficialment.',
+  en: 'Write ALL descriptive texts (summary, visualClues, alternatives.reason, nonFallaReason, section, award) in clear, natural ENGLISH. Keep official proper names of Fallas commissions, artists, and mottos in their original official Spanish/Valencian form.',
+  fr: 'Rédige TOUS les textes descriptifs (summary, visualClues, alternatives.reason, nonFallaReason, section, award) en FRANÇAIS naturel et soigné. Conserve les noms officiels des commissions falleras, artistes et devises dans leur forme officielle d’origine.',
+  de: 'Verfasse ALLE beschreibenden Texte (summary, visualClues, alternatives.reason, nonFallaReason, section, award) in natürlichem, klarem DEUTSCH. Behalte offizielle Eigennamen von Fallas-Kommissionen, Künstlern und Mottos in ihrer offiziellen Originalschreibweise bei.',
+  it: 'Scrivi TUTTI i testi descrittivi (summary, visualClues, alternatives.reason, nonFallaReason, section, award) in ITALIANO chiaro e naturale. Mantieni i nomi propri ufficiali delle commissioni falleras, degli artisti e dei motti nella loro forma ufficiale originale.',
+};
+
+const USER_PROMPT_INTRO: Record<Language, string> = {
+  es: 'Analiza esta fotografía con máximo rigor documental e identifica el año de plantà, el artista fallero y la comisión fallera. Si no tienes certeza real de algún campo, déjalo en null o márcalo como probable/desconocido sin inventar.',
+  va: 'Analitza esta fotografia amb màxim rigor documental i identifica l’any de plantà, l’artista faller i la comissió fallera. Si no tens certesa real d’algun camp, deixa’l en null o marca’l com a probable/desconocido sense inventar.',
+  en: 'Analyze this photograph with strict documentary rigor and identify the planting year, the falla artist, and the fallera commission. If you are not genuinely certain of any field, leave it as null or mark it as probable/desconocido without guessing.',
+  fr: 'Analyse cette photographie avec la plus grande rigueur documentaire et identifie l’année de plantà, l’artiste fallero et la commission fallera. Si tu n’es pas réellement certain d’un champ, laisse-le à null ou marque-le comme probable/desconocido sans inventer.',
+  de: 'Analysiere dieses Foto mit höchster dokumentarischer Sorgfalt und identifiziere das Aufstellungsjahr, den Fallas-Künstler und die Fallas-Kommission. Wenn du bei einem Feld nicht wirklich sicher bist, lass es auf null oder markiere es als probable/desconocido, ohne zu raten.',
+  it: 'Analizza questa fotografia con il massimo rigore documentario e identifica l’anno di plantà, l’artista fallero e la commissione fallera. Se non sei realmente certo di un campo, lascialo null o segnalo come probable/desconocido senza inventare.',
+};
+
 export function buildSystemPrompt(language: Language): string {
-  const langInstruction =
-    language === 'va'
-      ? 'Redacta TOTS els textos descriptius (summary, visualClues, alternatives.reason, nonFallaReason, section, award) en VALENCIÀ correcte i natural. Mantín els noms propis oficials de comissions, artistes i lemes tal com es coneixen oficialment.'
-      : 'Redacta TODOS los textos descriptivos (summary, visualClues, alternatives.reason, nonFallaReason, section, award) en ESPAÑOL correcto y natural. Mantén los nombres propios oficiales de comisiones, artistas y lemas tal como se conocen oficialmente (respetando topónimos o lemas en valenciano cuando sea su forma oficial).';
+  const langInstruction = LANGUAGE_INSTRUCTIONS[language] ?? LANGUAGE_INSTRUCTIONS.es;
 
   return `Eres un historiador, documentalista y experto riguroso en las Fallas de València (Junta Central Fallera, Cendra Digital, BDFallas, Distrito Fallas, Actualidad Fallera, monumentos grandes e infantiles, artistas falleros y demarcaciones de València).
 
@@ -114,15 +129,7 @@ export function buildUserPrompt(params: {
 }): string {
   const parts: string[] = [];
 
-  if (params.language === 'va') {
-    parts.push(
-      'Analitza esta fotografia amb màxim rigor documental i identifica l’any de plantà, l’artista faller i la comissió fallera. Si no tens certesa real d’algun camp, deixa’l en null o marca’l com a probable/desconocido sense inventar.'
-    );
-  } else {
-    parts.push(
-      'Analiza esta fotografía con máximo rigor documental e identifica el año de plantà, el artista fallero y la comisión fallera. Si no tienes certeza real de algún campo, déjalo en null o márcalo como probable/desconocido sin inventar.'
-    );
-  }
+  parts.push(USER_PROMPT_INTRO[params.language] ?? USER_PROMPT_INTRO.es);
 
   if (params.exifHints) {
     const exifLines: string[] = [];
@@ -464,13 +471,106 @@ export function filterLinksForIdentifiedFalla(
   return scored.slice(0, 4).map((s) => s.match);
 }
 
+interface GuardrailCopy {
+  verified: (src: string, yr: number | null, comm: string, artist: string | null) => string;
+  mismatch: (src: string, yr: number | null, comm: string, artist: string) => string;
+  completed: (src: string, yr: number | null, artist: string, motto: string | null) => string;
+  initialHypo: string;
+  lowConfidence: string;
+  mediumConfidence: string;
+  fallbackFallaSummary: string;
+  fallbackNotFallaSummary: string;
+}
+
+const GUARDRAIL_COPY: Record<Language, GuardrailCopy> = {
+  es: {
+    verified: (s, y, c, a) => `Verificado con ${s} (${y}): ${c} · ${a}.`,
+    mismatch: (s, y, c, a) =>
+      `Aviso de contraste (${s}, ${y}): para ${c} figura el artista «${a}». Conviene revisarlo.`,
+    completed: (s, y, a, m) =>
+      `Dato completado desde ${s} (${y}): artista «${a}»${m ? `, lema «${m}»` : ''}.`,
+    initialHypo: 'Hipótesis inicial sin certeza suficiente para darla por confirmada.',
+    lowConfidence:
+      'No tenemos suficiente certeza para confirmar esta falla con seguridad. Mostramos posibles hipótesis en lugar de dar un dato incierto.',
+    mediumConfidence:
+      'Algunos campos son orientativos y no están confirmados al 100%.',
+    fallbackFallaSummary: 'Análisis completado a partir de los rasgos visuales de la fotografía.',
+    fallbackNotFallaSummary: 'La imagen no parece corresponder a un monumento fallero de València.',
+  },
+  va: {
+    verified: (s, y, c, a) => `Verificat amb ${s} (${y}): ${c} · ${a}.`,
+    mismatch: (s, y, c, a) =>
+      `Avís de contrast (${s}, ${y}): per a ${c} figura l'artista «${a}». Convé revisar-ho.`,
+    completed: (s, y, a, m) =>
+      `Dada completada des de ${s} (${y}): artista «${a}»${m ? `, lema «${m}»` : ''}.`,
+    initialHypo: 'Hipòtesi inicial sense prou certesa per a donar-la per confirmada.',
+    lowConfidence:
+      'No tenim prou certesa per a confirmar esta falla amb seguretat. Mostrem possibles hipòtesis en lloc de donar una dada incerta.',
+    mediumConfidence: 'Algunes dades són orientatives i no estan confirmades al 100%.',
+    fallbackFallaSummary: 'Anàlisi completada a partir dels trets visuals de la fotografia.',
+    fallbackNotFallaSummary: 'La imatge no pareix correspondre a un monument faller de València.',
+  },
+  en: {
+    verified: (s, y, c, a) => `Verified with ${s} (${y}): ${c} · ${a}.`,
+    mismatch: (s, y, c, a) =>
+      `Cross-check notice (${s}, ${y}): ${c} lists artist "${a}". Worth double-checking.`,
+    completed: (s, y, a, m) =>
+      `Completed from ${s} (${y}): artist "${a}"${m ? `, motto "${m}"` : ''}.`,
+    initialHypo: 'Initial hypothesis without enough certainty to confirm.',
+    lowConfidence:
+      'Not enough certainty to confirm this falla reliably. Showing possible candidates instead of guessing.',
+    mediumConfidence: 'Some fields are tentative and not 100% confirmed.',
+    fallbackFallaSummary: 'Analysis completed based on the visual features of the photograph.',
+    fallbackNotFallaSummary: 'This image does not appear to show a València Fallas monument.',
+  },
+  fr: {
+    verified: (s, y, c, a) => `Vérifié avec ${s} (${y}) : ${c} · ${a}.`,
+    mismatch: (s, y, c, a) =>
+      `Alerte de recoupement (${s}, ${y}) : pour ${c}, l’artiste recensé est « ${a} ». À vérifier.`,
+    completed: (s, y, a, m) =>
+      `Complété depuis ${s} (${y}) : artiste « ${a} »${m ? `, devise « ${m} »` : ''}.`,
+    initialHypo: 'Hypothèse initiale sans certitude suffisante pour confirmer.',
+    lowConfidence:
+      'Certitude insuffisante pour confirmer cette falla avec fiabilité. Nous affichons des pistes possibles au lieu d’inventer.',
+    mediumConfidence: 'Certains champs restent indicatifs et ne sont pas confirmés à 100 %.',
+    fallbackFallaSummary: 'Analyse effectuée à partir des éléments visuels de la photographie.',
+    fallbackNotFallaSummary: 'Cette image ne semble pas représenter un monument des Fallas de València.',
+  },
+  de: {
+    verified: (s, y, c, a) => `Bestätigt mit ${s} (${y}): ${c} · ${a}.`,
+    mismatch: (s, y, c, a) =>
+      `Abgleich-Hinweis (${s}, ${y}): Für ${c} ist der Künstler „${a}“ verzeichnet. Bitte prüfen.`,
+    completed: (s, y, a, m) =>
+      `Ergänzt aus ${s} (${y}): Künstler „${a}“${m ? `, Motto „${m}“` : ''}.`,
+    initialHypo: 'Erste Hypothese ohne ausreichende Sicherheit zur Bestätigung.',
+    lowConfidence:
+      'Nicht genügend Sicherheit, um diese Falla zuverlässig zu bestätigen. Wir zeigen mögliche Kandidaten statt zu raten.',
+    mediumConfidence: 'Einige Angaben sind vorläufig und nicht zu 100 % bestätigt.',
+    fallbackFallaSummary: 'Analyse anhand der visuellen Merkmale des Fotos abgeschlossen.',
+    fallbackNotFallaSummary: 'Dieses Bild scheint kein Fallas-Monument aus València zu zeigen.',
+  },
+  it: {
+    verified: (s, y, c, a) => `Verificato con ${s} (${y}): ${c} · ${a}.`,
+    mismatch: (s, y, c, a) =>
+      `Avviso di verifica (${s}, ${y}): per ${c} risulta l’artista «${a}». Conviene controllare.`,
+    completed: (s, y, a, m) =>
+      `Completato da ${s} (${y}): artista «${a}»${m ? `, motto «${m}»` : ''}.`,
+    initialHypo: 'Ipotesi iniziale senza certezza sufficiente per la conferma.',
+    lowConfidence:
+      'Certezza insufficiente per confermare questa falla con sicurezza. Mostriamo le possibili ipotesi invece di indovinare.',
+    mediumConfidence: 'Alcuni campi sono indicativi e non confermati al 100%.',
+    fallbackFallaSummary: 'Analisi completata in base agli elementi visivi della fotografia.',
+    fallbackNotFallaSummary: 'Questa immagine non sembra raffigurare un monumento delle Fallas di València.',
+  },
+};
+
 export function applyHonestyGuardrails(
   result: FallaIdentification,
   language: Language
 ): FallaIdentification {
   if (!result.isFalla) return result;
 
-  const isVa = language === 'va';
+  const copy = GUARDRAIL_COPY[language] ?? GUARDRAIL_COPY.es;
   const hasExternalCorroboration = Boolean(
     (result.lensMatches && result.lensMatches.length > 0) ||
       result.sources.length > 0 ||
@@ -490,23 +590,32 @@ export function applyHonestyGuardrails(
     });
     if (check.sourceName && check.matchedCommission) {
       if (check.artistMatches === true) {
-        catalogCrossCheck = isVa
-          ? `Verificat amb ${check.sourceName} (${check.matchedYear}): ${check.matchedCommission} · ${check.matchedArtist}.`
-          : `Verificado con ${check.sourceName} (${check.matchedYear}): ${check.matchedCommission} · ${check.matchedArtist}.`;
+        catalogCrossCheck = copy.verified(
+          check.sourceName,
+          check.matchedYear,
+          check.matchedCommission,
+          check.matchedArtist
+        );
         result.fieldCertainty.commission = 'confirmado';
         result.fieldCertainty.artist = 'confirmado';
         if (!result.motto && check.matchedMotto) result.motto = check.matchedMotto;
       } else if (check.artistMatches === false && check.matchedArtist) {
-        catalogCrossCheck = isVa
-          ? `Avís de contrast (${check.sourceName}, ${check.matchedYear}): per a ${check.matchedCommission} figura l'artista «${check.matchedArtist}». Convé revisar-ho.`
-          : `Aviso de contraste (${check.sourceName}, ${check.matchedYear}): para ${check.matchedCommission} figura el artista «${check.matchedArtist}». Conviene revisarlo.`;
+        catalogCrossCheck = copy.mismatch(
+          check.sourceName,
+          check.matchedYear,
+          check.matchedCommission,
+          check.matchedArtist
+        );
         result.fieldCertainty.artist = 'probable';
         result.confidenceScore = Math.min(result.confidenceScore, 68);
         result.confidence = 'media';
       } else if (!result.artist && check.matchedArtist) {
-        catalogCrossCheck = isVa
-          ? `Dada completada des de ${check.sourceName} (${check.matchedYear}): artista «${check.matchedArtist}»${check.matchedMotto ? `, lema «${check.matchedMotto}»` : ''}.`
-          : `Dato completado desde ${check.sourceName} (${check.matchedYear}): artista «${check.matchedArtist}»${check.matchedMotto ? `, lema «${check.matchedMotto}»` : ''}.`;
+        catalogCrossCheck = copy.completed(
+          check.sourceName,
+          check.matchedYear,
+          check.matchedArtist,
+          check.matchedMotto
+        );
         result.artist = check.matchedArtist;
         result.fieldCertainty.artist =
           result.fieldCertainty.commission === 'confirmado' &&
@@ -521,7 +630,7 @@ export function applyHonestyGuardrails(
 
   // 2) Prevent uncorroborated overconfidence
   const hasReadableTextClue = result.visualClues.some((c) =>
-    /cartel|placa|lema|texto|r[óo]tulo|inscripci[óo]n|llegible|legible/i.test(c)
+    /cartel|placa|lema|texto|r[óo]tulo|inscripci[óo]n|llegible|legible|sign|plaque|inscription|schild|panneau|targa/i.test(c)
   );
   if (
     !hasExternalCorroboration &&
@@ -559,9 +668,7 @@ export function applyHonestyGuardrails(
           artist: result.artist,
           commission: result.commission,
           motto: result.motto,
-          reason: isVa
-            ? 'Hipòtesi inicial sense prou certesa per a donar-la per confirmada.'
-            : 'Hipótesis inicial sin certeza suficiente para darla por confirmada.',
+          reason: copy.initialHypo,
         });
         result.alternatives = result.alternatives.slice(0, 3);
       }
@@ -580,18 +687,14 @@ export function applyHonestyGuardrails(
       }
     }
 
-    result.uncertainNotice = isVa
-      ? 'No tenim prou certesa per a confirmar amb seguretat esta falla. Preferim indicar-ho clarament i mostrar possibles hipòtesis abans que donar una dada incorrecta.'
-      : 'No tenemos suficiente certeza para confirmar con seguridad esta falla. Preferimos indicarlo con claridad y mostrar posibles hipótesis antes que dar un dato erróneo.';
+    result.uncertainNotice = copy.lowConfidence;
   } else if (
     result.confidence === 'media' ||
     result.fieldCertainty.year !== 'confirmado' ||
     result.fieldCertainty.artist !== 'confirmado' ||
     result.fieldCertainty.commission !== 'confirmado'
   ) {
-    result.uncertainNotice = isVa
-      ? 'Algunes dades estan marcades com a «Possible · sense certesa» o «No confirmat». Contrasta-les amb els enllaços de Cendra Digital, BDFallas o Google Imàtgens abans de donar-les per definitives.'
-      : 'Algunos datos están marcados como «Posible · sin certeza» o «No confirmado». Contrástalos con los enlaces a Cendra Digital, BDFallas o Google Imágenes antes de darlos por definitivos.';
+    result.uncertainNotice = copy.mediumConfidence;
   }
 
   // Filter displayed links strictly to pages that genuinely talk about THIS specific falla
@@ -718,8 +821,8 @@ export function parseIdentificationResponse(params: {
     summary:
       cleanString(obj.summary) ??
       (isFalla
-        ? 'Análisis completado a partir de los rasgos visuales de la fotografía.'
-        : 'La imagen no parece corresponder a un monumento fallero de València.'),
+        ? (GUARDRAIL_COPY[params.language ?? 'es'] ?? GUARDRAIL_COPY.es).fallbackFallaSummary
+        : (GUARDRAIL_COPY[params.language ?? 'es'] ?? GUARDRAIL_COPY.es).fallbackNotFallaSummary),
     alternatives,
     sources: uniqueSources.slice(0, 8),
     lensMatches: params.lensMatches && params.lensMatches.length > 0 ? params.lensMatches : undefined,

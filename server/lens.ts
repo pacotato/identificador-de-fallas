@@ -55,7 +55,7 @@ const FALLA_RELEVANCE_REGEX =
   /\bfall[ae]s?\b|\bfaller[oa]s?\b|\bninots?\b|\bplant[àa]\b|\bcrem[àa]\b|\bsecci[óo]n?\s+especial\b|\bjunta\s+central\s+fallera\b|\bcendra\s+digital\b|\bbdfallas\b|\bdistritofallas\b|\bactualidad\s+fallera\b/i;
 
 const PAGE_FETCH_UA =
-  'Mozilla/5.0 (compatible; FallaID-Valencia/1.0; +https://github.com/fallaid)';
+  'Mozilla/5.0 (compatible; ReconocedorDeFallas/1.0; +https://github.com/pacotato/reconocedor-de-fallas)';
 
 export function isSpecialistFallaUrl(url: string): boolean {
   try {

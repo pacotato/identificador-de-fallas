@@ -15,7 +15,8 @@ import type {
   IndexingProgress,
 } from './types.js';
 
-const USER_AGENT = 'FallaID-Valencia/1.0 (https://github.com/fallaid; Educational Fallas Archive)';
+const USER_AGENT =
+  'ReconocedorDeFallas/1.0 (https://github.com/pacotato/reconocedor-de-fallas; Educational Fallas Archive)';
 
 const SKIP_TITLE_PATTERNS = [
   /\bofrena\b/i,

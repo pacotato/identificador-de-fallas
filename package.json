@@ -1,9 +1,9 @@
 {
-  "name": "fallaid-valencia",
+  "name": "reconocedor-de-fallas",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Identificador de Fallas de València por fotografía (año, artista fallero y comisión)",
+  "description": "Reconocedor de Fallas de València por fotografía (año, artista fallero y comisión)",
   "scripts": {
     "dev": "concurrently -k -n api,web -c yellow,cyan \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/index.ts",

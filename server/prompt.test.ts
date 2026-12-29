@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildSystemPrompt,
   buildUserPrompt,
   filterLinksForIdentifiedFalla,
   parseIdentificationResponse,
 } from './prompt.js';
-import { computeVisualSimilarity, searchCatalogByKeywords } from './db.js';
+import { computeVisualSimilarity, loadSeedSnapshotIfEmpty, searchCatalogByKeywords } from './db.js';
 import { isFallaRelevantMatch, isSpecialistFallaUrl, rankLensMatches } from './lens.js';
 
 test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
@@ -161,6 +162,7 @@ test('lens specialist & relevance filter rejects non-Fallas Wikipedia articles l
 });
 
 test('searchCatalogByKeywords finds 1981 Concorde Falla in local SQLite historical DB', () => {
+  loadSeedSnapshotIfEmpty();
   const hits = searchCatalogByKeywords(['Concorde', 'avión supersónico'], 5);
   assert.ok(hits.length >= 1, 'Expected at least 1 hit for Concorde');
   assert.equal(hits[0].year, 1981);
@@ -304,4 +306,37 @@ test('applyHonestyGuardrails filters out unrelated 2026 sources from result.sour
 
   assert.equal(res.sources.length, 1);
   assert.match(res.sources[0].title, /1981/);
+});
+
+test('multi-language prompts and honesty guardrails support EN, FR, DE, IT', () => {
+  assert.match(buildSystemPrompt('en'), /ENGLISH/);
+  assert.match(buildSystemPrompt('fr'), /FRANÇAIS/);
+  assert.match(buildSystemPrompt('de'), /DEUTSCH/);
+  assert.match(buildSystemPrompt('it'), /ITALIANO/);
+
+  const rawLow = JSON.stringify({
+    isFalla: true,
+    year: 2019,
+    artist: 'Unknown',
+    commission: 'Unknown',
+    category: 'grande',
+    confidence: 'baja',
+    confidenceScore: 30,
+    fieldCertainty: { year: 'probable', artist: 'desconocido', commission: 'desconocido' },
+    visualClues: [],
+    summary: 'Uncertain.',
+    alternatives: [],
+  });
+
+  const deRes = parseIdentificationResponse({
+    rawText: rawLow,
+    language: 'de',
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    matchSource: 'ai_vision',
+    sources: [],
+  });
+
+  assert.match(deRes.uncertainNotice ?? '', /Sicherheit/);
 });

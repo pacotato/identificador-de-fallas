@@ -7,7 +7,7 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { DatabaseDrawer } from './components/DatabaseDrawer';
 import { EXAMPLE_FALLAS, getExampleResult, type ExampleFalla } from './data/examples';
-import { getTranslations } from './i18n';
+import { getTranslations, LANGUAGE_OPTIONS } from './i18n';
 import type {
   ClientSettings,
   DatabaseStats,
@@ -53,8 +53,10 @@ export function App() {
   const t = getTranslations(language);
 
   useEffect(() => {
-    document.documentElement.lang = language === 'va' ? 'ca-valencia' : 'es';
-  }, [language]);
+    const langMeta = LANGUAGE_OPTIONS.find((opt) => opt.code === language);
+    document.documentElement.lang = langMeta?.htmlLang ?? 'es';
+    document.title = t.pageTitle;
+  }, [language, t.pageTitle]);
 
   useEffect(() => {
     let active = true;
@@ -92,21 +94,22 @@ export function App() {
     setError(null);
   };
 
-  const handleFileSelected = useCallback(async (file: File) => {
-    setError(null);
-    setActiveExample(null);
-    setResult(null);
-    setUserHint('');
-    setLastAnalyzedHint('');
-    try {
-      const prepared = await prepareImageFile(file);
-      setImage(prepared);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'No se pudo procesar la imagen seleccionada.'
-      );
-    }
-  }, []);
+  const handleFileSelected = useCallback(
+    async (file: File) => {
+      setError(null);
+      setActiveExample(null);
+      setResult(null);
+      setUserHint('');
+      setLastAnalyzedHint('');
+      try {
+        const prepared = await prepareImageFile(file);
+        setImage(prepared);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t.imageProcessError);
+      }
+    },
+    [t.imageProcessError]
+  );
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
@@ -133,7 +136,7 @@ export function App() {
 
   const activeKeyInBrowser = settings.geminiApiKey.trim();
   const activeKeyOnServer = Boolean(serverConfig?.gemini.configuredOnServer);
-  const apiConfigured = Boolean(activeKeyInBrowser || activeKeyOnServer);
+  const apiConfigured = Boolean(activeKeyInBrowser || activeKeyOnServer || serverConfig === null);
 
   const runAnalyze = async (skipLocalMatch = false) => {
     if (!image) return;
@@ -178,7 +181,7 @@ export function App() {
         const errMsg =
           'error' in payload && payload.error
             ? payload.error
-            : `Error al analizar la imagen (HTTP ${response.status})`;
+            : `${t.serverConnectError} (HTTP ${response.status})`;
         if ('code' in payload && payload.code === 'MISSING_API_KEY') {
           setSettingsOpen(true);
         }
@@ -203,9 +206,7 @@ export function App() {
         return next;
       });
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Error inesperado al conectar con el servidor.'
-      );
+      setError(err instanceof Error ? err.message : t.serverConnectError);
     } finally {
       setIsAnalyzing(false);
     }
@@ -231,7 +232,7 @@ export function App() {
     });
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.error || 'Error al guardar en la base de datos local.');
+      throw new Error(data.error || t.saveErrorFallback);
     }
     if (data.stats) setDbStats(data.stats);
   };
@@ -241,6 +242,7 @@ export function App() {
     setResult(null);
     setActiveExample(null);
     setUserHint('');
+    setLastAnalyzedHint('');
     setError(null);
   };
 
@@ -283,11 +285,6 @@ export function App() {
   };
 
   const showSplitLayout = Boolean(image && result);
-  const dbTotalCount =
-    (dbStats?.officialCount ?? 0) +
-    (dbStats?.historicalCount ?? 0) +
-    (dbStats?.archivedCount ?? 0) +
-    (dbStats?.referenceTotal ?? 0);
 
   return (
     <div className="app-shell">
@@ -296,26 +293,24 @@ export function App() {
         language={language}
         onLanguageChange={handleLanguageChange}
         apiConfigured={apiConfigured}
-        activeProviderLabel="Gemini"
-        dbTotalCount={dbTotalCount}
         historyCount={history.length}
+        onResetHome={handleClearImage}
         onOpenDatabase={() => setDatabaseOpen(true)}
         onOpenHistory={() => setHistoryOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <main className="container main-content">
-        {!result && (
+        {!result && !image && (
           <section className="hero">
-            <span className="hero-eyebrow">{t.heroEyebrow}</span>
             <h1 className="hero-title">{t.heroTitle}</h1>
             <p className="hero-description">{t.heroDescription}</p>
           </section>
         )}
 
-        {!apiConfigured && serverConfig !== null && (
+        {!apiConfigured && (
           <div className="notice-banner warning">
-            <AlertTriangle size={18} className="notice-icon" />
+            <AlertTriangle size={17} className="notice-icon" />
             <div className="notice-body">
               <strong>{t.missingKeyBannerTitle}</strong>
               <p>{t.missingKeyBannerBody}</p>
@@ -333,7 +328,7 @@ export function App() {
 
         {error && (
           <div className="notice-banner error" role="alert">
-            <AlertTriangle size={18} className="notice-icon" />
+            <AlertTriangle size={17} className="notice-icon" />
             <div className="notice-body">
               <p>{error}</p>
             </div>

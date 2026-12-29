@@ -28,15 +28,20 @@ export function HistoryPanel({
       <aside className="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-header">
           <h2>{t.historyTitle}</h2>
-          <button type="button" className="icon-close-btn" onClick={onClose} aria-label="Close">
-            <X size={18} />
+          <button
+            type="button"
+            className="icon-close-btn"
+            onClick={onClose}
+            aria-label={t.closeLabel}
+          >
+            <X size={17} />
           </button>
         </div>
 
         <div className="drawer-body">
           {entries.length === 0 ? (
             <div className="empty-history">
-              <Clock size={26} strokeWidth={1.6} />
+              <Clock size={24} strokeWidth={1.6} />
               <p>{t.historyEmpty}</p>
             </div>
           ) : (
@@ -75,7 +80,7 @@ export function HistoryPanel({
                     type="button"
                     className="history-delete-btn"
                     onClick={() => onDelete(entry.id)}
-                    aria-label="Eliminar"
+                    aria-label={t.deleteLabel}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -87,8 +92,8 @@ export function HistoryPanel({
 
         {entries.length > 0 && (
           <div className="drawer-footer">
-            <button type="button" className="btn btn-ghost danger-text" onClick={onClearAll}>
-              <Trash2 size={15} />
+            <button type="button" className="btn btn-ghost btn-sm danger-text" onClick={onClearAll}>
+              <Trash2 size={14} />
               {t.historyClearAll}
             </button>
           </div>

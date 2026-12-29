@@ -1,5 +1,5 @@
 export type Provider = 'gemini';
-export type Language = 'es' | 'va';
+export type Language = 'es' | 'va' | 'en' | 'fr' | 'de' | 'it';
 export type FallaCategory = 'grande' | 'infantil' | 'desconocido';
 export type ConfidenceLevel = 'alta' | 'media' | 'baja';
 export type FieldCertainty = 'confirmado' | 'probable' | 'desconocido';
