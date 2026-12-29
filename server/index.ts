@@ -440,7 +440,63 @@ app.get('/api/image-proxy', async (req, res) => {
   }
 });
 
-// Returns a small photo gallery of a confirmed falla (local SQLite + Wikimedia + Google Images)
+// Returns a small photo gallery of a confirmed falla (related pages + local SQLite + Wikimedia + Google Images)
+app.post('/api/falla-gallery', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    commission?: string;
+    year?: number | null;
+    motto?: string;
+    artist?: string;
+    seedImageUrl?: string | null;
+    seedPageUrl?: string | null;
+    seedSourceLabel?: string | null;
+    relatedPages?: Array<{
+      url: string;
+      title?: string | null;
+      thumbnail?: string | null;
+      source?: string | null;
+    }>;
+  };
+
+  const commission = typeof body.commission === 'string' ? body.commission.trim() : '';
+  const motto = typeof body.motto === 'string' ? body.motto.trim() : '';
+  const artist = typeof body.artist === 'string' ? body.artist.trim() : '';
+  const year =
+    typeof body.year === 'number' && Number.isInteger(body.year) && body.year >= 1850 && body.year <= 2100
+      ? body.year
+      : null;
+  const relatedPages = Array.isArray(body.relatedPages)
+    ? body.relatedPages
+        .filter((p) => p && typeof p.url === 'string' && p.url.startsWith('http'))
+        .slice(0, 6)
+    : [];
+
+  if (!commission && !motto && !body.seedImageUrl && relatedPages.length === 0) {
+    res.json({ photos: [] });
+    return;
+  }
+
+  const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
+
+  try {
+    const photos = await findGalleryPhotosForFalla({
+      commission: commission || null,
+      year,
+      motto: motto || null,
+      artist: artist || null,
+      seedImageUrl: body.seedImageUrl ?? null,
+      seedPageUrl: body.seedPageUrl ?? null,
+      seedSourceLabel: body.seedSourceLabel ?? null,
+      relatedPages,
+      serpApiKey,
+      limit: 8,
+    });
+    res.json({ photos });
+  } catch {
+    res.json({ photos: [] });
+  }
+});
+
 app.get('/api/falla-gallery', async (req, res) => {
   const commission = typeof req.query.commission === 'string' ? req.query.commission.trim() : '';
   const motto = typeof req.query.motto === 'string' ? req.query.motto.trim() : '';

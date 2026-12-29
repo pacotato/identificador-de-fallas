@@ -5,9 +5,12 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   Loader2,
+  Maximize2,
   RefreshCw,
   RotateCcw,
   Search,
@@ -19,7 +22,6 @@ import {
 import type {
   FallaCategory,
   FallaIdentification,
-  GalleryPhoto,
   PreparedImage,
   RejectedCandidate,
   VisualCandidate,
@@ -75,7 +77,8 @@ export function ResultCard({
   const [rejectedInBatch, setRejectedInBatch] = useState<RejectedCandidate[]>([]);
   const [confirmedVisual, setConfirmedVisual] = useState(false);
   const [imgFallbackDirect, setImgFallbackDirect] = useState<Record<string, boolean>>({});
-  const [lightboxPhoto, setLightboxPhoto] = useState<GalleryPhoto | null>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [lightboxFallbackStage, setLightboxFallbackStage] = useState<number>(0);
 
   const [editYear, setEditYear] = useState(result.year ? String(result.year) : '');
   const [editArtist, setEditArtist] = useState(result.artist ?? '');
@@ -87,22 +90,34 @@ export function ResultCard({
   );
 
   // Reset confirmation stepper only when a fresh analysis arrives
+  const galleryPhotos = result.confirmedGallery ?? [];
+
   useEffect(() => {
     setCandidateIdx(0);
     setRejectedInBatch([]);
     setConfirmedVisual(!result.requiresVisualConfirmation);
     setImgFallbackDirect({});
-    setLightboxPhoto(null);
+    setLightboxIdx(null);
+    setLightboxFallbackStage(0);
   }, [result.analyzedAt, result.requiresVisualConfirmation]);
 
   useEffect(() => {
-    if (!lightboxPhoto) return;
+    if (lightboxIdx === null) return;
+    setLightboxFallbackStage(0);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxPhoto(null);
+      if (e.key === 'Escape') {
+        setLightboxIdx(null);
+      } else if (e.key === 'ArrowRight' && galleryPhotos.length > 1) {
+        setLightboxIdx((prev) => (prev === null ? null : (prev + 1) % galleryPhotos.length));
+      } else if (e.key === 'ArrowLeft' && galleryPhotos.length > 1) {
+        setLightboxIdx((prev) =>
+          prev === null ? null : (prev - 1 + galleryPhotos.length) % galleryPhotos.length
+        );
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [lightboxPhoto]);
+  }, [lightboxIdx, galleryPhotos.length]);
 
   useEffect(() => {
     setShowArchiveForm(false);
@@ -540,7 +555,7 @@ export function ResultCard({
       {result.summary && <p className="summary-text">{result.summary}</p>}
 
       {/* Compact gallery of confirmed falla photographs */}
-      {((result.confirmedGallery && result.confirmedGallery.length > 0) || galleryLoading) && (
+      {(galleryPhotos.length > 0 || galleryLoading) && (
         <div className="sub-section">
           <div className="gallery-header-row">
             <h3 className="section-heading">{t.galleryTitle}</h3>
@@ -551,9 +566,9 @@ export function ResultCard({
               </span>
             )}
           </div>
-          {result.confirmedGallery && result.confirmedGallery.length > 0 && (
+          {galleryPhotos.length > 0 && (
             <div className="falla-gallery-grid">
-              {result.confirmedGallery.slice(0, 6).map((photo, idx) => {
+              {galleryPhotos.slice(0, 8).map((photo, idx) => {
                 const key = `gal-${idx}-${photo.imageUrl}`;
                 const src = imgFallbackDirect[key]
                   ? photo.imageUrl
@@ -563,7 +578,7 @@ export function ResultCard({
                     key={key}
                     type="button"
                     className="falla-gallery-item"
-                    onClick={() => setLightboxPhoto(photo)}
+                    onClick={() => setLightboxIdx(idx)}
                     title={photo.title ?? t.galleryTitle}
                   >
                     <img
@@ -577,6 +592,9 @@ export function ResultCard({
                         }
                       }}
                     />
+                    <span className="gallery-zoom-badge" aria-hidden="true">
+                      <Maximize2 size={12} />
+                    </span>
                   </button>
                 );
               })}
@@ -843,44 +861,85 @@ export function ResultCard({
         )}
       </div>
 
-      {lightboxPhoto && (
-        <div
-          className="overlay-backdrop lightbox-backdrop"
-          onClick={() => setLightboxPhoto(null)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="icon-close-btn lightbox-close"
-              onClick={() => setLightboxPhoto(null)}
-              aria-label={t.closeLabel}
-            >
-              <X size={17} />
-            </button>
-            <img
-              src={
-                imgFallbackDirect[`lb-${lightboxPhoto.imageUrl}`]
-                  ? lightboxPhoto.imageUrl
-                  : toProxiedImageUrl(lightboxPhoto.imageUrl)
-              }
-              alt={lightboxPhoto.title ?? result.commission ?? t.galleryTitle}
-              className="lightbox-img"
-              referrerPolicy="no-referrer"
-              onError={() => {
-                const k = `lb-${lightboxPhoto.imageUrl}`;
-                if (!imgFallbackDirect[k]) {
-                  setImgFallbackDirect((prev) => ({ ...prev, [k]: true }));
-                }
-              }}
-            />
-            {(lightboxPhoto.title || lightboxPhoto.pageUrl) && (
+      {lightboxIdx !== null && galleryPhotos[lightboxIdx] && (() => {
+        const activePhoto = galleryPhotos[lightboxIdx];
+        const fullUrl = activePhoto.fullImageUrl || activePhoto.imageUrl;
+        const lightboxSrc =
+          lightboxFallbackStage === 0
+            ? toProxiedImageUrl(fullUrl)
+            : lightboxFallbackStage === 1
+              ? fullUrl
+              : lightboxFallbackStage === 2
+                ? toProxiedImageUrl(activePhoto.imageUrl)
+                : activePhoto.imageUrl;
+
+        return (
+          <div
+            className="overlay-backdrop lightbox-backdrop"
+            onClick={() => setLightboxIdx(null)}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="icon-close-btn lightbox-close"
+                onClick={() => setLightboxIdx(null)}
+                aria-label={t.closeLabel}
+              >
+                <X size={17} />
+              </button>
+
+              <div className="lightbox-stage">
+                {galleryPhotos.length > 1 && (
+                  <button
+                    type="button"
+                    className="lightbox-nav prev"
+                    onClick={() =>
+                      setLightboxIdx((lightboxIdx - 1 + galleryPhotos.length) % galleryPhotos.length)
+                    }
+                    aria-label="Previous"
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                )}
+
+                <img
+                  src={lightboxSrc}
+                  alt={activePhoto.title ?? result.commission ?? t.galleryTitle}
+                  className="lightbox-img"
+                  referrerPolicy="no-referrer"
+                  onError={() => {
+                    if (lightboxFallbackStage < 3) {
+                      setLightboxFallbackStage((s) => s + 1);
+                    }
+                  }}
+                />
+
+                {galleryPhotos.length > 1 && (
+                  <button
+                    type="button"
+                    className="lightbox-nav next"
+                    onClick={() => setLightboxIdx((lightboxIdx + 1) % galleryPhotos.length)}
+                    aria-label="Next"
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                )}
+              </div>
+
               <div className="lightbox-caption">
-                <span>{lightboxPhoto.title ?? lightboxPhoto.sourceLabel ?? ''}</span>
-                {lightboxPhoto.pageUrl && (
+                <span className="lightbox-caption-text">
+                  {galleryPhotos.length > 1 && (
+                    <strong className="lightbox-counter">
+                      {lightboxIdx + 1} / {galleryPhotos.length}
+                    </strong>
+                  )}
+                  {activePhoto.title ?? activePhoto.sourceLabel ?? ''}
+                </span>
+                {activePhoto.pageUrl && (
                   <a
-                    href={lightboxPhoto.pageUrl}
+                    href={activePhoto.pageUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="verify-source-link"
@@ -889,10 +948,10 @@ export function ResultCard({
                   </a>
                 )}
               </div>
-            )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </section>
   );
 }

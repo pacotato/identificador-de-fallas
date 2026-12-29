@@ -701,9 +701,187 @@ export async function findReferenceImageForFalla(params: {
   return null;
 }
 
+const JUNK_IMAGE_URL_REGEX =
+  /logo|icon|avatar|gravatar|favicon|sprite|badge|banner|pixel|analytics|emoji|spinner|loader|placeholder|blank\.|spacer|share|facebook|twitter|whatsapp|instagram|youtube|tiktok|pinterest|doubleclick|googlesyndication|adserver|wp-includes\/images\/smilies|\.(svg|gif|ico)(\?|$)/i;
+
+function isLikelyContentPhotoUrl(rawUrl: string): boolean {
+  if (!isSafePublicImageUrl(rawUrl)) return false;
+  if (JUNK_IMAGE_URL_REGEX.test(rawUrl)) return false;
+  return true;
+}
+
+function normalizeImageDedupKey(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    // Strip WordPress resize suffixes like -300x200.jpg or Wikimedia /thumb/ sizing for dedup
+    const cleanPath = u.pathname
+      .toLowerCase()
+      .replace(/-\d{2,4}x\d{2,4}(\.[a-z0-9]+)$/i, '$1')
+      .replace(/^\/wikipedia\/commons\/thumb\/([a-z0-9]+\/[a-z0-9]+\/[^/]+)\/.*$/i, '/$1');
+    return `${u.hostname.replace(/^www\./, '')}${cleanPath}`;
+  } catch {
+    return rawUrl.toLowerCase();
+  }
+}
+
+function extractBestFromSrcset(srcset: string): string | null {
+  let bestUrl: string | null = null;
+  let bestScore = -1;
+  for (const part of srcset.split(',')) {
+    const tokens = part.trim().split(/\s+/);
+    const url = tokens[0];
+    if (!url) continue;
+    const desc = tokens[1] ?? '';
+    const num = parseFloat(desc) || 1;
+    if (num > bestScore) {
+      bestScore = num;
+      bestUrl = url;
+    }
+  }
+  return bestUrl;
+}
+
 /**
- * Fetches a compact photo gallery (up to 6 photos) specifically depicting a confirmed falla,
- * combining local SQLite catalog photos, Wikimedia Commons search, and SerpApi Google Images.
+ * Extracts real photographs of the falla directly from an already-verified related webpage HTML
+ * (og:image, twitter:image, high-res article <img> tags, and linked full-size WordPress photos).
+ */
+export function extractPhotosFromArticleHtml(
+  html: string,
+  baseUrl: string,
+  pageTitle?: string | null,
+  sourceLabel?: string | null,
+  maxPerPage = 3
+): GalleryPhoto[] {
+  const found: GalleryPhoto[] = [];
+  const seen = new Set<string>();
+
+  const pushCandidate = (rawUrl: string, fullRawUrl?: string | null) => {
+    if (found.length >= maxPerPage) return;
+    try {
+      const resolved = new URL(decodeHtmlEntities(rawUrl), baseUrl).toString();
+      if (!isLikelyContentPhotoUrl(resolved)) return;
+      const fullResolved = fullRawUrl
+        ? new URL(decodeHtmlEntities(fullRawUrl), baseUrl).toString()
+        : resolved;
+      const validFull = isLikelyContentPhotoUrl(fullResolved) ? fullResolved : resolved;
+
+      const key = normalizeImageDedupKey(validFull);
+      if (seen.has(key)) return;
+      seen.add(key);
+
+      found.push({
+        imageUrl: resolved,
+        fullImageUrl: validFull,
+        pageUrl: baseUrl,
+        title: pageTitle ?? null,
+        sourceLabel: sourceLabel ?? null,
+      });
+    } catch {
+      // ignore invalid url
+    }
+  };
+
+  // 1) og:image / twitter:image first (usually the hero photo of the falla!)
+  const ogImg = extractOgImage(html, baseUrl);
+  if (ogImg) {
+    pushCandidate(ogImg, ogImg);
+  }
+
+  // Strip nav/header/footer/aside/scripts so we only extract images from the article content
+  const bodyHtml = html
+    .replace(/<(script|style|noscript|svg|nav|header|footer|aside)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+
+  // 2) Linked full-size photos (<a href="...jpg"><img src="..."></a>) — very common on Fallas blogs!
+  const linkedImgRe =
+    /<a[^>]+href=["']([^"']+\.(?:jpe?g|png|webp)(?:\?[^"']*)?)["'][^>]*>\s*<img[^>]+>/gi;
+  let lm: RegExpExecArray | null;
+  while ((lm = linkedImgRe.exec(bodyHtml)) !== null && found.length < maxPerPage) {
+    const fullHref = lm[1];
+    const imgTag = lm[0];
+    const thumbMatch = imgTag.match(/(?:data-lazy-src|data-src|src)=["']([^"']+)["']/i);
+    pushCandidate(thumbMatch?.[1] ?? fullHref, fullHref);
+  }
+
+  // 3) Regular content <img> tags (supporting lazy-loaded attributes & srcset)
+  const imgTagRe = /<img\b[^>]*>/gi;
+  let im: RegExpExecArray | null;
+  while ((im = imgTagRe.exec(bodyHtml)) !== null && found.length < maxPerPage) {
+    const tag = im[0];
+    // Skip tiny icons/thumbnails based on explicit HTML attributes
+    const wMatch = tag.match(/\bwidth=["']?(\d+)/i);
+    const hMatch = tag.match(/\bheight=["']?(\d+)/i);
+    if ((wMatch && Number(wMatch[1]) < 150) || (hMatch && Number(hMatch[1]) < 120)) {
+      continue;
+    }
+
+    const srcsetMatch = tag.match(/(?:data-srcset|srcset)=["']([^"']+)["']/i);
+    const bestSrcset = srcsetMatch?.[1] ? extractBestFromSrcset(srcsetMatch[1]) : null;
+    const lazyMatch = tag.match(/(?:data-large-file|data-orig-file|data-original|data-lazy-src|data-src)=["']([^"']+)["']/i);
+    const srcMatch = tag.match(/\bsrc=["']([^"']+)["']/i);
+
+    const thumbCandidate = lazyMatch?.[1] ?? srcMatch?.[1] ?? bestSrcset;
+    const fullCandidate = bestSrcset ?? lazyMatch?.[1] ?? srcMatch?.[1];
+
+    if (thumbCandidate && !thumbCandidate.startsWith('data:')) {
+      // Strip WordPress -300x200 resize suffix for fullImageUrl when possible
+      const unresizedFull = fullCandidate
+        ? fullCandidate.replace(/-\d{2,4}x\d{2,4}(\.(?:jpe?g|png|webp))$/i, '$1')
+        : thumbCandidate;
+      pushCandidate(thumbCandidate, unresizedFull);
+    }
+  }
+
+  return found;
+}
+
+async function fetchPhotosFromRelatedPage(page: {
+  url: string;
+  title?: string | null;
+  source?: string | null;
+}): Promise<GalleryPhoto[]> {
+  if (!isSafePublicImageUrl(page.url)) return [];
+  if (/\.(pdf|zip|mp4|mp3)(\?|$)/i.test(page.url)) return [];
+  if (/\.(jpe?g|png|webp)(\?|$)/i.test(page.url)) {
+    return isLikelyContentPhotoUrl(page.url)
+      ? [
+          {
+            imageUrl: page.url,
+            fullImageUrl: page.url,
+            pageUrl: page.url,
+            title: page.title ?? null,
+            sourceLabel: page.source ?? null,
+          },
+        ]
+      : [];
+  }
+
+  try {
+    const res = await fetch(page.url, {
+      headers: {
+        'User-Agent': PAGE_FETCH_UA,
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return [];
+    const ct = res.headers.get('content-type') ?? '';
+    if (!ct.includes('text/html') && !ct.includes('xhtml')) return [];
+    const html = (await res.text()).slice(0, 180_000);
+    return extractPhotosFromArticleHtml(html, res.url || page.url, page.title, page.source, 3);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Fetches a compact photo gallery (up to 8 photos) specifically depicting a confirmed falla:
+ * 1) Seed confirmed photo + thumbnails from related pages
+ * 2) Real photographs extracted directly from the verified related pages (Cendra, Distrito Fallas, prensa, Wikipedia…)
+ * 3) Local SQLite catalog photos (Wikimedia, Flickr, Open Data València)
+ * 4) Free Wikimedia Commons search API
+ * 5) SerpApi Google Images fallback (when fewer than 4 photos found)
  */
 export async function findGalleryPhotosForFalla(params: {
   commission?: string | null;
@@ -713,30 +891,64 @@ export async function findGalleryPhotosForFalla(params: {
   seedImageUrl?: string | null;
   seedPageUrl?: string | null;
   seedSourceLabel?: string | null;
+  relatedPages?: Array<{
+    url: string;
+    title?: string | null;
+    thumbnail?: string | null;
+    source?: string | null;
+  }>;
   serpApiKey?: string;
   limit?: number;
 }): Promise<GalleryPhoto[]> {
-  const maxPhotos = Math.min(8, Math.max(1, params.limit ?? 6));
+  const maxPhotos = Math.min(8, Math.max(1, params.limit ?? 8));
   const photos: GalleryPhoto[] = [];
-  const seenUrls = new Set<string>();
+  const seenKeys = new Set<string>();
 
   const addPhoto = (p: GalleryPhoto) => {
     if (photos.length >= maxPhotos) return;
-    if (!p.imageUrl || !isSafePublicImageUrl(p.imageUrl) || seenUrls.has(p.imageUrl)) return;
-    seenUrls.add(p.imageUrl);
-    photos.push(p);
+    if (!p.imageUrl || !isLikelyContentPhotoUrl(p.imageUrl)) return;
+    const key = normalizeImageDedupKey(p.fullImageUrl || p.imageUrl);
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    photos.push({
+      ...p,
+      fullImageUrl: p.fullImageUrl && isLikelyContentPhotoUrl(p.fullImageUrl) ? p.fullImageUrl : p.imageUrl,
+    });
   };
 
   if (params.seedImageUrl) {
     addPhoto({
       imageUrl: params.seedImageUrl,
+      fullImageUrl: params.seedImageUrl,
       pageUrl: params.seedPageUrl ?? null,
       title: [params.commission, params.year].filter(Boolean).join(' · ') || null,
       sourceLabel: params.seedSourceLabel ?? null,
     });
   }
 
-  // 1) Local SQLite catalog (Wikimedia, Flickr, Open Data València) — instant & 0 API
+  // 1) Extract real photos directly from the already-verified related webpages (in parallel!)
+  const pagesToScrape = (params.relatedPages ?? []).slice(0, 5);
+  if (pagesToScrape.length > 0) {
+    const scrapedGroups = await Promise.all(
+      pagesToScrape.map((page) => fetchPhotosFromRelatedPage(page))
+    );
+    for (let i = 0; i < pagesToScrape.length; i++) {
+      const scraped = scrapedGroups[i];
+      if (scraped.length > 0) {
+        for (const p of scraped) addPhoto(p);
+      } else if (pagesToScrape[i].thumbnail) {
+        addPhoto({
+          imageUrl: pagesToScrape[i].thumbnail!,
+          fullImageUrl: pagesToScrape[i].thumbnail!,
+          pageUrl: pagesToScrape[i].url,
+          title: pagesToScrape[i].title ?? null,
+          sourceLabel: pagesToScrape[i].source ?? null,
+        });
+      }
+    }
+  }
+
+  // 2) Local SQLite catalog (Wikimedia, Flickr, Open Data València) — instant & 0 API
   const localHits = findReferenceGalleryByMetadata(
     {
       commission: params.commission,
@@ -752,7 +964,7 @@ export async function findGalleryPhotosForFalla(params: {
   const yearStr = params.year ? String(params.year) : null;
   const cleanCommission = params.commission?.replace(/\(.*?\)/g, '').trim() || null;
 
-  // 2) Wikimedia Commons search API (free, no key)
+  // 3) Wikimedia Commons search API (free, no key)
   if (photos.length < maxPhotos && (cleanCommission || params.motto)) {
     const queryTerms = ['falla', cleanCommission, yearStr, params.motto, 'valencia']
       .filter((v): v is string => Boolean(v && v.length > 0))
@@ -793,12 +1005,14 @@ export async function findGalleryPhotosForFalla(params: {
         for (const page of Object.values(wmJson.query?.pages ?? {})) {
           if (photos.length >= maxPhotos) break;
           const ii = page.imageinfo?.[0];
-          const imgUrl = ii?.thumburl || ii?.url;
-          if (!imgUrl || !ii?.mime?.startsWith('image/')) continue;
+          const thumb = ii?.thumburl || ii?.url;
+          const full = ii?.url || ii?.thumburl;
+          if (!thumb || !ii?.mime?.startsWith('image/')) continue;
           const titleClean = (page.title ?? '').replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '');
           if (yearStr && !titleClean.includes(yearStr)) continue;
           addPhoto({
-            imageUrl: imgUrl,
+            imageUrl: thumb,
+            fullImageUrl: full,
             pageUrl: ii.descriptionurl ?? null,
             title: titleClean,
             sourceLabel: 'Wikimedia Commons',
@@ -810,15 +1024,9 @@ export async function findGalleryPhotosForFalla(params: {
     }
   }
 
-  // 3) SerpApi Google Images (if we still have fewer than 4 photos and a key is available)
+  // 4) SerpApi Google Images fallback (when we still have fewer than 4 photos)
   if (photos.length < 4 && params.serpApiKey && (cleanCommission || params.motto)) {
-    const imgQuery = [
-      'falla',
-      cleanCommission ? `"${cleanCommission}"` : null,
-      yearStr,
-      params.motto ? `"${params.motto}"` : null,
-      'valencia',
-    ]
+    const imgQuery = ['falla', cleanCommission, yearStr, params.motto, 'valencia']
       .filter(Boolean)
       .join(' ');
     try {
@@ -836,13 +1044,15 @@ export async function findGalleryPhotosForFalla(params: {
         const json = (await res.json()) as SerpApiImagesResponse;
         for (const item of (json.images_results ?? []).slice(0, 10)) {
           if (photos.length >= maxPhotos) break;
-          const imgUrl = item.thumbnail?.trim() || item.original?.trim();
-          if (!imgUrl) continue;
+          const thumb = item.thumbnail?.trim() || item.original?.trim();
+          const full = item.original?.trim() || item.thumbnail?.trim();
+          if (!thumb) continue;
           const hay = `${item.title ?? ''} ${item.link ?? ''}`.toLowerCase();
           if (/logo|escudo|mapa|plano|cartel\s+oficial/i.test(hay)) continue;
           if (yearStr && !hay.includes(yearStr) && photos.length >= 2) continue;
           addPhoto({
-            imageUrl: imgUrl,
+            imageUrl: thumb,
+            fullImageUrl: full,
             pageUrl: item.link?.trim() || null,
             title: item.title?.trim() || null,
             sourceLabel: item.source?.trim() || 'Google Images',

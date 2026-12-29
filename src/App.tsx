@@ -262,16 +262,57 @@ export function App() {
   const handleConfirmCandidate = (candidate: VisualCandidate) => {
     const initialPhoto: GalleryPhoto = {
       imageUrl: candidate.referenceImageUrl,
+      fullImageUrl: candidate.referenceImageUrl,
       pageUrl: candidate.referencePageUrl ?? null,
       title: [candidate.commission, candidate.year].filter(Boolean).join(' · ') || null,
       sourceLabel: candidate.referenceSourceLabel ?? null,
     };
 
-    let confirmedAnalyzedAt = '';
+    // Collect related pages from the current result (these are already verified to talk about this falla!)
+    const relatedPages: Array<{
+      url: string;
+      title?: string | null;
+      thumbnail?: string | null;
+      source?: string | null;
+    }> = [];
+    const seenPageUrls = new Set<string>();
+    const initialGallery: GalleryPhoto[] = [initialPhoto];
+    const seenThumbs = new Set<string>([initialPhoto.imageUrl]);
+
+    if (result) {
+      for (const m of result.lensMatches ?? []) {
+        if (!seenPageUrls.has(m.link)) {
+          seenPageUrls.add(m.link);
+          relatedPages.push({
+            url: m.link,
+            title: m.title,
+            thumbnail: m.thumbnail ?? null,
+            source: m.source ?? null,
+          });
+        }
+        if (m.thumbnail && !seenThumbs.has(m.thumbnail) && initialGallery.length < 6) {
+          seenThumbs.add(m.thumbnail);
+          initialGallery.push({
+            imageUrl: m.thumbnail,
+            fullImageUrl: m.thumbnail,
+            pageUrl: m.link,
+            title: m.title,
+            sourceLabel: m.source ?? null,
+          });
+        }
+      }
+      for (const s of result.sources) {
+        if (!seenPageUrls.has(s.url)) {
+          seenPageUrls.add(s.url);
+          relatedPages.push({ url: s.url, title: s.title });
+        }
+      }
+    }
+
+    const confirmedAnalyzedAt = result?.analyzedAt ?? '';
 
     setResult((prev) => {
       if (!prev) return prev;
-      confirmedAnalyzedAt = prev.analyzedAt;
       const updated: FallaIdentification = {
         ...prev,
         year: candidate.year,
@@ -290,9 +331,8 @@ export function App() {
         confidence: 'alta',
         confidenceScore: Math.max(prev.confidenceScore, candidate.visualMatchScore, 90),
         requiresVisualConfirmation: false,
-        confirmedGallery: [initialPhoto],
+        confirmedGallery: initialGallery,
       };
-      // Update latest history entry with user's confirmed candidate
       setHistory((hist) => {
         if (hist.length === 0) return hist;
         const next = [{ ...hist[0], result: updated }, ...hist.slice(1)];
@@ -302,25 +342,29 @@ export function App() {
       return updated;
     });
 
-    // Fetch additional verified photos of this exact falla for the compact gallery
+    // Fetch full-size photos from the related pages + local SQLite + Wikimedia + Google Images
     setGalleryLoading(true);
-    const params = new URLSearchParams();
-    if (candidate.commission) params.set('commission', candidate.commission);
-    if (candidate.year) params.set('year', String(candidate.year));
-    if (candidate.motto) params.set('motto', candidate.motto);
-    if (candidate.artist) params.set('artist', candidate.artist);
-    if (candidate.referenceImageUrl) params.set('seedImageUrl', candidate.referenceImageUrl);
-    if (candidate.referencePageUrl) params.set('seedPageUrl', candidate.referencePageUrl);
-    if (candidate.referenceSourceLabel) {
-      params.set('seedSourceLabel', candidate.referenceSourceLabel);
-    }
-
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
     if (settings.serpApiKey.trim()) {
       headers['X-SerpApi-Key'] = settings.serpApiKey.trim();
     }
 
-    fetch(`/api/falla-gallery?${params.toString()}`, { headers })
+    fetch('/api/falla-gallery', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        commission: candidate.commission,
+        year: candidate.year,
+        motto: candidate.motto,
+        artist: candidate.artist,
+        seedImageUrl: candidate.referenceImageUrl,
+        seedPageUrl: candidate.referencePageUrl ?? null,
+        seedSourceLabel: candidate.referenceSourceLabel ?? null,
+        relatedPages,
+      }),
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { photos?: GalleryPhoto[] } | null) => {
         const fetched = Array.isArray(data?.photos) ? data.photos : [];
@@ -340,7 +384,7 @@ export function App() {
         });
       })
       .catch(() => {
-        // Keep initial confirmed photo if gallery request fails
+        // Keep initial gallery photos on transient error
       })
       .finally(() => {
         setGalleryLoading(false);

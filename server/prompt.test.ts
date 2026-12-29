@@ -13,6 +13,7 @@ import {
   searchCatalogByKeywords,
 } from './db.js';
 import {
+  extractPhotosFromArticleHtml,
   isFallaRelevantMatch,
   isSafePublicImageUrl,
   isSpecialistFallaUrl,
@@ -388,4 +389,38 @@ test('visual verification helpers block SSRF URLs and exclude rejected candidate
     year: 2024,
   });
   assert.ok(refPhoto === null || refPhoto.imageUrl.startsWith('http'));
+});
+
+test('extractPhotosFromArticleHtml pulls real falla photos and filters out logos/icons', () => {
+  const sampleHtml = `
+    <html>
+      <head>
+        <meta property="og:image" content="https://www.distritofallas.com/wp-content/uploads/1981-concorde-hero.jpg" />
+      </head>
+      <body>
+        <header><img src="/img/logo-header.png" width="200" height="60" /></header>
+        <article>
+          <a href="https://www.distritofallas.com/wp-content/uploads/1981-concorde-2.jpg">
+            <img src="https://www.distritofallas.com/wp-content/uploads/1981-concorde-2-300x200.jpg" />
+          </a>
+          <img src="https://www.distritofallas.com/wp-content/uploads/1981-concorde-3-600x400.jpg" width="600" height="400" />
+          <img src="/icons/facebook-share.png" width="32" height="32" />
+          <img src="/img/avatar-author.jpg" width="60" height="60" />
+        </article>
+      </body>
+    </html>
+  `;
+
+  const photos = extractPhotosFromArticleHtml(
+    sampleHtml,
+    'https://www.distritofallas.com/falla-1981/',
+    'Falla 1981 Concorde',
+    'Distrito Fallas',
+    5
+  );
+
+  assert.equal(photos.length, 3);
+  assert.equal(photos[0].fullImageUrl, 'https://www.distritofallas.com/wp-content/uploads/1981-concorde-hero.jpg');
+  assert.equal(photos[1].fullImageUrl, 'https://www.distritofallas.com/wp-content/uploads/1981-concorde-2.jpg');
+  assert.equal(photos[2].fullImageUrl, 'https://www.distritofallas.com/wp-content/uploads/1981-concorde-3.jpg');
 });

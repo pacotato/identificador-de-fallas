@@ -63,6 +63,7 @@ export interface VisualCandidate {
 
 export interface GalleryPhoto {
   imageUrl: string;
+  fullImageUrl?: string | null;
   pageUrl?: string | null;
   title?: string | null;
   sourceLabel?: string | null;
