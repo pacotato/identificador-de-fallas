@@ -301,7 +301,7 @@ export function ResultCard({
           <AlertTriangle size={24} />
         </div>
         <h2>{t.verifyNoMatchTitle}</h2>
-        <p>{result.uncertainNotice || t.verifyNoMatchBody}</p>
+        <p>{t.verifyNoMatchBody}</p>
         <div className="verify-actions-inline">
           {onForceAiReanalyze && image && (
             <button
