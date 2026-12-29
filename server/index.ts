@@ -26,6 +26,7 @@ import {
   syncValenciaOpenData,
 } from './db.js';
 import {
+  findGalleryPhotosForFalla,
   isSafePublicImageUrl,
   searchFallasWebWithSerpApi,
   searchWithSerpApiLens,
@@ -436,6 +437,45 @@ app.get('/api/image-proxy', async (req, res) => {
     res.send(buf);
   } catch {
     res.status(504).send('Image fetch timeout');
+  }
+});
+
+// Returns a small photo gallery of a confirmed falla (local SQLite + Wikimedia + Google Images)
+app.get('/api/falla-gallery', async (req, res) => {
+  const commission = typeof req.query.commission === 'string' ? req.query.commission.trim() : '';
+  const motto = typeof req.query.motto === 'string' ? req.query.motto.trim() : '';
+  const artist = typeof req.query.artist === 'string' ? req.query.artist.trim() : '';
+  const yearRaw = typeof req.query.year === 'string' ? Number(req.query.year) : NaN;
+  const year = Number.isInteger(yearRaw) && yearRaw >= 1850 && yearRaw <= 2100 ? yearRaw : null;
+  const seedImageUrl =
+    typeof req.query.seedImageUrl === 'string' ? req.query.seedImageUrl.trim() : null;
+  const seedPageUrl =
+    typeof req.query.seedPageUrl === 'string' ? req.query.seedPageUrl.trim() : null;
+  const seedSourceLabel =
+    typeof req.query.seedSourceLabel === 'string' ? req.query.seedSourceLabel.trim() : null;
+
+  if (!commission && !motto && !seedImageUrl) {
+    res.json({ photos: [] });
+    return;
+  }
+
+  const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
+
+  try {
+    const photos = await findGalleryPhotosForFalla({
+      commission: commission || null,
+      year,
+      motto: motto || null,
+      artist: artist || null,
+      seedImageUrl,
+      seedPageUrl,
+      seedSourceLabel,
+      serpApiKey,
+      limit: 6,
+    });
+    res.json({ photos });
+  } catch {
+    res.json({ photos: [] });
   }
 });
 

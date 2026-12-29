@@ -19,6 +19,7 @@ import {
 import type {
   FallaCategory,
   FallaIdentification,
+  GalleryPhoto,
   PreparedImage,
   RejectedCandidate,
   VisualCandidate,
@@ -31,6 +32,7 @@ interface ResultCardProps {
   image: PreparedImage | null;
   isExample?: boolean;
   isAnalyzing?: boolean;
+  galleryLoading?: boolean;
   onNewAnalysis: () => void;
   onForceAiReanalyze?: () => void;
   onConfirmCandidate?: (candidate: VisualCandidate) => void;
@@ -55,6 +57,7 @@ export function ResultCard({
   image,
   isExample,
   isAnalyzing,
+  galleryLoading,
   onNewAnalysis,
   onForceAiReanalyze,
   onConfirmCandidate,
@@ -72,6 +75,7 @@ export function ResultCard({
   const [rejectedInBatch, setRejectedInBatch] = useState<RejectedCandidate[]>([]);
   const [confirmedVisual, setConfirmedVisual] = useState(false);
   const [imgFallbackDirect, setImgFallbackDirect] = useState<Record<string, boolean>>({});
+  const [lightboxPhoto, setLightboxPhoto] = useState<GalleryPhoto | null>(null);
 
   const [editYear, setEditYear] = useState(result.year ? String(result.year) : '');
   const [editArtist, setEditArtist] = useState(result.artist ?? '');
@@ -88,7 +92,17 @@ export function ResultCard({
     setRejectedInBatch([]);
     setConfirmedVisual(!result.requiresVisualConfirmation);
     setImgFallbackDirect({});
+    setLightboxPhoto(null);
   }, [result.analyzedAt, result.requiresVisualConfirmation]);
+
+  useEffect(() => {
+    if (!lightboxPhoto) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxPhoto(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [lightboxPhoto]);
 
   useEffect(() => {
     setShowArchiveForm(false);
@@ -525,6 +539,52 @@ export function ResultCard({
 
       {result.summary && <p className="summary-text">{result.summary}</p>}
 
+      {/* Compact gallery of confirmed falla photographs */}
+      {((result.confirmedGallery && result.confirmedGallery.length > 0) || galleryLoading) && (
+        <div className="sub-section">
+          <div className="gallery-header-row">
+            <h3 className="section-heading">{t.galleryTitle}</h3>
+            {galleryLoading && (
+              <span className="gallery-loading-hint">
+                <Loader2 size={12} className="spin" />
+                {t.galleryLoading}
+              </span>
+            )}
+          </div>
+          {result.confirmedGallery && result.confirmedGallery.length > 0 && (
+            <div className="falla-gallery-grid">
+              {result.confirmedGallery.slice(0, 6).map((photo, idx) => {
+                const key = `gal-${idx}-${photo.imageUrl}`;
+                const src = imgFallbackDirect[key]
+                  ? photo.imageUrl
+                  : toProxiedImageUrl(photo.imageUrl);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className="falla-gallery-item"
+                    onClick={() => setLightboxPhoto(photo)}
+                    title={photo.title ?? t.galleryTitle}
+                  >
+                    <img
+                      src={src}
+                      alt={photo.title ?? result.commission ?? t.galleryTitle}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!imgFallbackDirect[key]) {
+                          setImgFallbackDirect((prev) => ({ ...prev, [key]: true }));
+                        }
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {relatedLinks.length > 0 && (
         <div className="sub-section">
           <h3 className="section-heading">{t.lensMatchesTitle}</h3>
@@ -782,6 +842,57 @@ export function ResultCard({
           </form>
         )}
       </div>
+
+      {lightboxPhoto && (
+        <div
+          className="overlay-backdrop lightbox-backdrop"
+          onClick={() => setLightboxPhoto(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-close-btn lightbox-close"
+              onClick={() => setLightboxPhoto(null)}
+              aria-label={t.closeLabel}
+            >
+              <X size={17} />
+            </button>
+            <img
+              src={
+                imgFallbackDirect[`lb-${lightboxPhoto.imageUrl}`]
+                  ? lightboxPhoto.imageUrl
+                  : toProxiedImageUrl(lightboxPhoto.imageUrl)
+              }
+              alt={lightboxPhoto.title ?? result.commission ?? t.galleryTitle}
+              className="lightbox-img"
+              referrerPolicy="no-referrer"
+              onError={() => {
+                const k = `lb-${lightboxPhoto.imageUrl}`;
+                if (!imgFallbackDirect[k]) {
+                  setImgFallbackDirect((prev) => ({ ...prev, [k]: true }));
+                }
+              }}
+            />
+            {(lightboxPhoto.title || lightboxPhoto.pageUrl) && (
+              <div className="lightbox-caption">
+                <span>{lightboxPhoto.title ?? lightboxPhoto.sourceLabel ?? ''}</span>
+                {lightboxPhoto.pageUrl && (
+                  <a
+                    href={lightboxPhoto.pageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="verify-source-link"
+                  >
+                    {t.verifyOpenSource} <ExternalLink size={12} />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

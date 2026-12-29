@@ -63,6 +63,13 @@ export interface VisualCandidate {
   fieldCertainty: FieldCertaintyMap;
 }
 
+export interface GalleryPhoto {
+  imageUrl: string;
+  pageUrl?: string | null;
+  title?: string | null;
+  sourceLabel?: string | null;
+}
+
 export interface RejectedCandidate {
   year?: number | null;
   artist?: string | null;
@@ -244,6 +251,7 @@ export interface FallaIdentification {
   nearbyCommissions?: NearbyCommission[];
   visualCandidates?: VisualCandidate[];
   requiresVisualConfirmation?: boolean;
+  confirmedGallery?: GalleryPhoto[];
   diagnostics?: AnalysisDiagnostics;
   matchSource: MatchSource;
   localArchiveMatchId?: number;

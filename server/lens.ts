@@ -1,6 +1,6 @@
 import sharp from 'sharp';
-import { findReferencePhotoByMetadata } from './db.js';
-import type { FallaCategory, LensMatch, LensSearchResult } from './types.js';
+import { findReferenceGalleryByMetadata, findReferencePhotoByMetadata } from './db.js';
+import type { FallaCategory, GalleryPhoto, LensMatch, LensSearchResult } from './types.js';
 
 interface SerpApiUploadResponse {
   image_id?: string;
@@ -699,6 +699,162 @@ export async function findReferenceImageForFalla(params: {
   }
 
   return null;
+}
+
+/**
+ * Fetches a compact photo gallery (up to 6 photos) specifically depicting a confirmed falla,
+ * combining local SQLite catalog photos, Wikimedia Commons search, and SerpApi Google Images.
+ */
+export async function findGalleryPhotosForFalla(params: {
+  commission?: string | null;
+  year?: number | null;
+  motto?: string | null;
+  artist?: string | null;
+  seedImageUrl?: string | null;
+  seedPageUrl?: string | null;
+  seedSourceLabel?: string | null;
+  serpApiKey?: string;
+  limit?: number;
+}): Promise<GalleryPhoto[]> {
+  const maxPhotos = Math.min(8, Math.max(1, params.limit ?? 6));
+  const photos: GalleryPhoto[] = [];
+  const seenUrls = new Set<string>();
+
+  const addPhoto = (p: GalleryPhoto) => {
+    if (photos.length >= maxPhotos) return;
+    if (!p.imageUrl || !isSafePublicImageUrl(p.imageUrl) || seenUrls.has(p.imageUrl)) return;
+    seenUrls.add(p.imageUrl);
+    photos.push(p);
+  };
+
+  if (params.seedImageUrl) {
+    addPhoto({
+      imageUrl: params.seedImageUrl,
+      pageUrl: params.seedPageUrl ?? null,
+      title: [params.commission, params.year].filter(Boolean).join(' · ') || null,
+      sourceLabel: params.seedSourceLabel ?? null,
+    });
+  }
+
+  // 1) Local SQLite catalog (Wikimedia, Flickr, Open Data València) — instant & 0 API
+  const localHits = findReferenceGalleryByMetadata(
+    {
+      commission: params.commission,
+      year: params.year,
+      motto: params.motto,
+    },
+    maxPhotos
+  );
+  for (const hit of localHits) {
+    addPhoto(hit);
+  }
+
+  const yearStr = params.year ? String(params.year) : null;
+  const cleanCommission = params.commission?.replace(/\(.*?\)/g, '').trim() || null;
+
+  // 2) Wikimedia Commons search API (free, no key)
+  if (photos.length < maxPhotos && (cleanCommission || params.motto)) {
+    const queryTerms = ['falla', cleanCommission, yearStr, params.motto, 'valencia']
+      .filter((v): v is string => Boolean(v && v.length > 0))
+      .join(' ');
+    try {
+      const wmUrl = new URL('https://commons.wikimedia.org/w/api.php');
+      wmUrl.searchParams.set('action', 'query');
+      wmUrl.searchParams.set('generator', 'search');
+      wmUrl.searchParams.set('gsrnamespace', '6');
+      wmUrl.searchParams.set('gsrsearch', queryTerms);
+      wmUrl.searchParams.set('gsrlimit', '8');
+      wmUrl.searchParams.set('prop', 'imageinfo');
+      wmUrl.searchParams.set('iiprop', 'url|mime');
+      wmUrl.searchParams.set('iiurlwidth', '640');
+      wmUrl.searchParams.set('format', 'json');
+
+      const wmRes = await fetch(wmUrl.toString(), {
+        headers: { 'User-Agent': PAGE_FETCH_UA },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (wmRes.ok) {
+        const wmJson = (await wmRes.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                title?: string;
+                imageinfo?: Array<{
+                  thumburl?: string;
+                  url?: string;
+                  descriptionurl?: string;
+                  mime?: string;
+                }>;
+              }
+            >;
+          };
+        };
+        for (const page of Object.values(wmJson.query?.pages ?? {})) {
+          if (photos.length >= maxPhotos) break;
+          const ii = page.imageinfo?.[0];
+          const imgUrl = ii?.thumburl || ii?.url;
+          if (!imgUrl || !ii?.mime?.startsWith('image/')) continue;
+          const titleClean = (page.title ?? '').replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '');
+          if (yearStr && !titleClean.includes(yearStr)) continue;
+          addPhoto({
+            imageUrl: imgUrl,
+            pageUrl: ii.descriptionurl ?? null,
+            title: titleClean,
+            sourceLabel: 'Wikimedia Commons',
+          });
+        }
+      }
+    } catch {
+      // ignore timeout
+    }
+  }
+
+  // 3) SerpApi Google Images (if we still have fewer than 4 photos and a key is available)
+  if (photos.length < 4 && params.serpApiKey && (cleanCommission || params.motto)) {
+    const imgQuery = [
+      'falla',
+      cleanCommission ? `"${cleanCommission}"` : null,
+      yearStr,
+      params.motto ? `"${params.motto}"` : null,
+      'valencia',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    try {
+      const searchUrl = new URL('https://serpapi.com/search.json');
+      searchUrl.searchParams.set('engine', 'google_images');
+      searchUrl.searchParams.set('q', imgQuery);
+      searchUrl.searchParams.set('hl', 'es');
+      searchUrl.searchParams.set('gl', 'es');
+      searchUrl.searchParams.set('api_key', params.serpApiKey);
+
+      const res = await fetch(searchUrl.toString(), {
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as SerpApiImagesResponse;
+        for (const item of (json.images_results ?? []).slice(0, 10)) {
+          if (photos.length >= maxPhotos) break;
+          const imgUrl = item.thumbnail?.trim() || item.original?.trim();
+          if (!imgUrl) continue;
+          const hay = `${item.title ?? ''} ${item.link ?? ''}`.toLowerCase();
+          if (/logo|escudo|mapa|plano|cartel\s+oficial/i.test(hay)) continue;
+          if (yearStr && !hay.includes(yearStr) && photos.length >= 2) continue;
+          addPhoto({
+            imageUrl: imgUrl,
+            pageUrl: item.link?.trim() || null,
+            title: item.title?.trim() || null,
+            sourceLabel: item.source?.trim() || 'Google Images',
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return photos;
 }
 
 /**

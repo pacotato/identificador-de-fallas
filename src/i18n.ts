@@ -155,6 +155,8 @@ export interface Translations {
   verifyWrongMatch: string;
   verifyNoMatchTitle: string;
   verifyNoMatchBody: string;
+  galleryTitle: string;
+  galleryLoading: string;
 }
 
 const ES: Translations = {
@@ -316,6 +318,8 @@ const ES: Translations = {
   verifyNoMatchTitle: 'No hemos encontrado esta falla',
   verifyNoMatchBody:
     'No hay ninguna foto coincidente para confirmar este monumento con seguridad. Prueba añadiendo una pista (barrio, año aproximado o modalidad).',
+  galleryTitle: 'Fotos de esta falla',
+  galleryLoading: 'Buscando más fotos…',
 };
 
 const VA: Translations = {
@@ -477,6 +481,8 @@ const VA: Translations = {
   verifyNoMatchTitle: 'No hem trobat esta falla',
   verifyNoMatchBody:
     'No hi ha cap foto coincident per a confirmar este monument amb seguretat. Prova afegint una pista (barri, any aproximat o modalitat).',
+  galleryTitle: 'Fotos d’esta falla',
+  galleryLoading: 'Buscant més fotos…',
 };
 
 const EN: Translations = {
@@ -638,6 +644,8 @@ const EN: Translations = {
   verifyNoMatchTitle: 'No matching falla found',
   verifyNoMatchBody:
     'We couldn’t find a matching photo to confirm this monument reliably. Try adding a hint (district, approximate year, or category).',
+  galleryTitle: 'Photos of this falla',
+  galleryLoading: 'Loading more photos…',
 };
 
 const FR: Translations = {
@@ -799,6 +807,8 @@ const FR: Translations = {
   verifyNoMatchTitle: 'Aucune falla correspondante trouvée',
   verifyNoMatchBody:
     'Aucune photo correspondante n’a permis de confirmer ce monument avec fiabilité. Essayez en ajoutant un indice (quartier, année ou catégorie).',
+  galleryTitle: 'Photos de cette falla',
+  galleryLoading: 'Recherche d’autres photos…',
 };
 
 const DE: Translations = {
@@ -960,6 +970,8 @@ const DE: Translations = {
   verifyNoMatchTitle: 'Keine passende Falla gefunden',
   verifyNoMatchBody:
     'Wir konnten kein passendes Vergleichsfoto finden, um diese Falla sicher zu bestätigen. Versuche es mit einem Hinweis (Viertel, Jahr oder Kategorie).',
+  galleryTitle: 'Fotos dieser Falla',
+  galleryLoading: 'Weitere Fotos werden geladen…',
 };
 
 const IT: Translations = {
@@ -1121,6 +1133,8 @@ const IT: Translations = {
   verifyNoMatchTitle: 'Nessuna falla corrispondente trovata',
   verifyNoMatchBody:
     'Non abbiamo trovato alcuna foto corrispondente per confermare questo monumento con sicurezza. Prova ad aggiungere un indizio.',
+  galleryTitle: 'Foto di questa falla',
+  galleryLoading: 'Caricamento altre foto…',
 };
 
 const TRANSLATIONS_MAP: Record<Language, Translations> = {

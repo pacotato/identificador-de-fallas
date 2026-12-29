@@ -13,6 +13,7 @@ import type {
   DatabaseStats,
   FallaCategory,
   FallaIdentification,
+  GalleryPhoto,
   HistoryEntry,
   Language,
   PreparedImage,
@@ -47,6 +48,7 @@ export function App() {
   const [result, setResult] = useState<FallaIdentification | null>(null);
   const [activeExample, setActiveExample] = useState<ExampleFalla | null>(null);
   const [rejectedCandidates, setRejectedCandidates] = useState<RejectedCandidate[]>([]);
+  const [galleryLoading, setGalleryLoading] = useState(false);
 
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -258,8 +260,18 @@ export function App() {
   };
 
   const handleConfirmCandidate = (candidate: VisualCandidate) => {
+    const initialPhoto: GalleryPhoto = {
+      imageUrl: candidate.referenceImageUrl,
+      pageUrl: candidate.referencePageUrl ?? null,
+      title: [candidate.commission, candidate.year].filter(Boolean).join(' · ') || null,
+      sourceLabel: candidate.referenceSourceLabel ?? null,
+    };
+
+    let confirmedAnalyzedAt = '';
+
     setResult((prev) => {
       if (!prev) return prev;
+      confirmedAnalyzedAt = prev.analyzedAt;
       const updated: FallaIdentification = {
         ...prev,
         year: candidate.year,
@@ -278,6 +290,7 @@ export function App() {
         confidence: 'alta',
         confidenceScore: Math.max(prev.confidenceScore, candidate.visualMatchScore, 90),
         requiresVisualConfirmation: false,
+        confirmedGallery: [initialPhoto],
       };
       // Update latest history entry with user's confirmed candidate
       setHistory((hist) => {
@@ -288,6 +301,50 @@ export function App() {
       });
       return updated;
     });
+
+    // Fetch additional verified photos of this exact falla for the compact gallery
+    setGalleryLoading(true);
+    const params = new URLSearchParams();
+    if (candidate.commission) params.set('commission', candidate.commission);
+    if (candidate.year) params.set('year', String(candidate.year));
+    if (candidate.motto) params.set('motto', candidate.motto);
+    if (candidate.artist) params.set('artist', candidate.artist);
+    if (candidate.referenceImageUrl) params.set('seedImageUrl', candidate.referenceImageUrl);
+    if (candidate.referencePageUrl) params.set('seedPageUrl', candidate.referencePageUrl);
+    if (candidate.referenceSourceLabel) {
+      params.set('seedSourceLabel', candidate.referenceSourceLabel);
+    }
+
+    const headers: Record<string, string> = {};
+    if (settings.serpApiKey.trim()) {
+      headers['X-SerpApi-Key'] = settings.serpApiKey.trim();
+    }
+
+    fetch(`/api/falla-gallery?${params.toString()}`, { headers })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { photos?: GalleryPhoto[] } | null) => {
+        const fetched = Array.isArray(data?.photos) ? data.photos : [];
+        if (fetched.length === 0) return;
+        setResult((prev) => {
+          if (!prev || (confirmedAnalyzedAt && prev.analyzedAt !== confirmedAnalyzedAt)) {
+            return prev;
+          }
+          const updated = { ...prev, confirmedGallery: fetched };
+          setHistory((hist) => {
+            if (hist.length === 0 || hist[0].result.analyzedAt !== prev.analyzedAt) return hist;
+            const next = [{ ...hist[0], result: updated }, ...hist.slice(1)];
+            saveHistory(next);
+            return next;
+          });
+          return updated;
+        });
+      })
+      .catch(() => {
+        // Keep initial confirmed photo if gallery request fails
+      })
+      .finally(() => {
+        setGalleryLoading(false);
+      });
   };
 
   const handleKeepSearching = (newlyRejected: RejectedCandidate[]) => {
@@ -417,6 +474,7 @@ export function App() {
                 image={image}
                 isExample={Boolean(activeExample)}
                 isAnalyzing={isAnalyzing}
+                galleryLoading={galleryLoading}
                 onNewAnalysis={handleClearImage}
                 onForceAiReanalyze={() => void runAnalyze(true, rejectedCandidates)}
                 onConfirmCandidate={handleConfirmCandidate}
