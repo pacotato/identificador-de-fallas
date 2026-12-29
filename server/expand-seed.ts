@@ -9,6 +9,7 @@ import {
   indexOpenverseFlickrFallas,
   indexWikimediaCommonsDeepSearch,
   indexWikimediaCommonsFallas,
+  repairExistingBDFallasMetadata,
   syncWikipediaHistoricalCatalog,
 } from './catalog-indexer.js';
 
@@ -59,6 +60,14 @@ async function main() {
     console.log(`Indexing Distrito Fallas monument archive (up to +${dfLimit})...`);
     const df = await indexDistritoFallas(dfLimit);
     console.log(`Distrito Fallas done: +${df.added} added (${df.processed} processed)`);
+  }
+
+  if (process.env.FIX_BDF_META === '1') {
+    console.log('Repairing existing BDFallas grande/infantil & section metadata...');
+    const rep = await repairExistingBDFallasMetadata();
+    console.log(
+      `BDFallas metadata repaired: ${rep.updated}/${rep.checked} updated (${rep.infantilesFixed} newly tagged as infantil)`
+    );
   }
 
   const bdfLimit = Number(process.env.BDF_LIMIT ?? 2000);

@@ -2,6 +2,7 @@ import {
   findNearbyOfficialFallas,
   getAllOfficialRecords,
   getDatabaseStats,
+  getDb,
   getExistingReferenceIds,
   replaceHistoricalFallas,
   syncValenciaOpenData,
@@ -303,12 +304,27 @@ async function fetchSubcategories(categoryTitle: string, limit = 40): Promise<st
 
 async function fetchWikimediaCategoryQueue(): Promise<CategoryTarget[]> {
   const queue: CategoryTarget[] = [
+    // Prioritize Falles Infantils categories first so infantiles are well-represented!
+    { title: 'Category:Falles_infantils', year: null, commissionHint: null },
+    { title: 'Category:Falles_infantils_2025', year: 2025, commissionHint: null },
+    { title: 'Category:Falles_infantils_2019', year: 2019, commissionHint: null },
     {
       title: "Category:Falla_de_l'Ajuntament",
       year: null,
       commissionHint: "Plaça de l'Ajuntament (Falla Municipal)",
     },
   ];
+
+  // Include subcategories of Falles infantils
+  const infSubs = await fetchSubcategories('Category:Falles_infantils', 50);
+  for (const s of infSubs) {
+    if (SKIP_SUBCAT_PATTERNS.some((re) => re.test(s))) continue;
+    queue.push({
+      title: s,
+      year: extractYearFromText(s),
+      commissionHint: extractCommissionFromSubcat(s),
+    });
+  }
 
   // Include all 19+ subcategories of Falla de l'Ajuntament!
   const ajSubs = await fetchSubcategories("Category:Falla_de_l'Ajuntament", 50);
@@ -1850,7 +1866,7 @@ export async function indexCendraDigitalFallas(maxNewImages = 2500): Promise<{
   };
 
   try {
-    // Prioritize real Plantà / Fotos Fallas categories first, then Bocetos (2012–2027) & recent València posts!
+    // Prioritize real Plantà / Fotos Fallas categories first, then Bocetos & full year archives (2010–2027)!
     const categoryTargets: Array<{ id: number; label: string; maxPages: number; requireFallaWord?: boolean }> = [
       { id: 186, label: 'Fotos', maxPages: 12 },
       { id: 269, label: 'Fotos 2', maxPages: 12 },
@@ -1864,14 +1880,24 @@ export async function indexCendraDigitalFallas(maxNewImages = 2500): Promise<{
       { id: 229, label: 'Plantà 2012', maxPages: 5 },
       { id: 245, label: 'Plantà 2013', maxPages: 5 },
       { id: 261, label: 'Plantà 2014', maxPages: 5 },
-      // Recent 2024–2027 posts (bocetos + plantà) in Actualidad
-      { id: 1, label: 'Actualidad reciente', maxPages: 35, requireFallaWord: true },
-      // Full Fallas by year categories (València monuments & bocetos 2012–2025)
-      { id: 332, label: 'Bocetos 2025', maxPages: 4 },
+      // Recent 2024–2027 posts (bocetos + plantà, grandes & infantiles) in Actualidad
+      { id: 1, label: 'Actualidad reciente', maxPages: 55, requireFallaWord: true },
+      // Full Fallas by year categories (València monuments & bocetos 2010–2025, Grandes & Infantiles)
+      { id: 332, label: 'Bocetos 2025', maxPages: 5 },
       { id: 330, label: 'Bocetos 2023', maxPages: 14 },
-      { id: 308, label: 'Fallas 2023', maxPages: 25, requireFallaWord: true },
+      { id: 308, label: 'Fallas 2023', maxPages: 40, requireFallaWord: true },
       { id: 303, label: 'Bocetos 2018', maxPages: 18 },
-      { id: 301, label: 'Fallas 2018', maxPages: 20, requireFallaWord: true },
+      { id: 301, label: 'Fallas 2018', maxPages: 36, requireFallaWord: true },
+      { id: 292, label: 'Fallas 2017', maxPages: 35, requireFallaWord: true },
+      { id: 284, label: 'Bocetos 2016', maxPages: 16 },
+      { id: 274, label: 'Fallas 2016', maxPages: 32, requireFallaWord: true },
+      { id: 263, label: 'Fallas 2015', maxPages: 35, requireFallaWord: true },
+      { id: 249, label: 'Fallas 2014', maxPages: 38, requireFallaWord: true },
+      { id: 230, label: 'Fallas 2013', maxPages: 45, requireFallaWord: true },
+      { id: 208, label: 'Fallas 2012', maxPages: 45, requireFallaWord: true },
+      { id: 177, label: 'Fallas 2011', maxPages: 42, requireFallaWord: true },
+      { id: 16, label: 'Fallas 2010', maxPages: 10, requireFallaWord: true },
+      { id: 281, label: 'Fallas', maxPages: 14, requireFallaWord: true },
       { id: 294, label: 'Bocetos', maxPages: 18 },
       { id: 264, label: 'Bocetos 2015', maxPages: 18 },
       { id: 251, label: 'Bocetos 2014', maxPages: 16 },
@@ -2073,7 +2099,7 @@ export async function indexDistritoFallas(maxNewImages = 800): Promise<{
     const candidates: DistritoCandidate[] = [];
     const seenIds = new Set<string>(existingIds);
 
-    for (let page = 1; page <= 45; page++) {
+    for (let page = 1; page <= 112; page++) {
       if (candidates.length >= clampedLimit) break;
 
       const apiUrl = new URL('https://www.distritofallas.com/wp-json/wp/v2/posts');
@@ -2208,7 +2234,7 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
   }
 
   const existingIds = getExistingReferenceIds('bdfallas');
-  const clampedLimit = Math.max(20, Math.min(4000, maxNewImages));
+  const clampedLimit = Math.max(20, Math.min(8000, maxNewImages));
 
   progress = {
     running: true,
@@ -2256,7 +2282,7 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
 
     await runWithConcurrency(
       selectedUrls,
-      4,
+      6,
       async (pageUrl) => {
         progress.processed += 1;
         const idMatch = pageUrl.match(/\/(\d+)\/?$/);
@@ -2308,20 +2334,36 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
               ? toTitleCaseSpanish(rawArtist)
               : null;
 
-          const rawMotto =
+          // Extract exact slogan from HTML (avoids generic "Ficha de la falla de..." fallback in description)
+          const sloganMatch = html.match(
+            /class=["'][^"']*monument-identity-row__slogan[^"']*["'][^>]*>([\s\S]*?)<\/p>/i
+          );
+          const rawSlogan = sloganMatch?.[1]
+            ? decodeHtmlEntities(sloganMatch[1].replace(/<[^>]+>/g, ''))
+                .replace(/^[«"“]+|[»"”]+$/g, '')
+                .trim()
+            : '';
+          const rawDesc =
             typeof artwork.description === 'string' ? artwork.description.trim() : '';
+          const descCandidate =
+            rawDesc && !/^ficha de la falla\b|^sin lema$/i.test(rawDesc) ? rawDesc : '';
           const motto =
-            rawMotto && rawMotto.length >= 2 && !/^sin lema$/i.test(rawMotto)
-              ? rawMotto
-              : null;
+            (rawSlogan && !/^sin lema$/i.test(rawSlogan) ? rawSlogan : descCandidate) || null;
 
           const rawYear = Number(artwork.dateCreated);
           const year = Number.isFinite(rawYear) && rawYear >= 1880 && rawYear <= 2035 ? rawYear : null;
 
-          const isInfantil =
-            /\binfantil\b/i.test(html.slice(0, 6000)) &&
-            /category\/i|falla\s+infantil|secci[oó]n\s+infantil/i.test(html.slice(0, 10000));
+          // Exact category detection from BDFallas primary monument identity badge ("Falla infantil" vs "Falla mayor")
+          const catMatch = html.match(
+            /class=["'][^"']*monument-identity-row__category[^"']*["'][^>]*>([^<]+)<\/span>/i
+          );
+          const isInfantil = catMatch?.[1]
+            ? /infantil/i.test(catMatch[1])
+            : /falla\s+infantil/i.test(html.slice(0, 5000));
           const category: FallaCategory = isInfantil ? 'infantil' : 'grande';
+
+          const secMatch = html.match(/Secci[oó]n<\/dt>\s*<dd>([^<]+)<\/dd>/i);
+          const section = secMatch?.[1] ? decodeHtmlEntities(secMatch[1]).trim() || null : null;
 
           const buf = await fetchImageBuffer(imageUrl);
           if (!buf) return;
@@ -2336,7 +2378,7 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
             artist,
             motto,
             category,
-            section: null,
+            section,
             pageUrl,
             thumbUrl: imageUrl,
             lat: null,
@@ -2348,7 +2390,7 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
           // Ignore individual parse/network failures
         }
       },
-      90
+      50
     );
 
     const stats = getDatabaseStats();
@@ -2357,4 +2399,85 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
   } finally {
     progress.running = false;
   }
+}
+
+/**
+ * Fast metadata repair pass (no image downloads!) for previously indexed BDFallas rows
+ * that lacked `section` or exact `monument-identity-row__category` (`grande` vs `infantil`).
+ */
+export async function repairExistingBDFallasMetadata(): Promise<{
+  checked: number;
+  updated: number;
+  infantilesFixed: number;
+}> {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, commission, page_url, category, section, motto
+       FROM reference_images
+       WHERE source = 'bdfallas' AND section IS NULL`
+    )
+    .all() as Array<{
+    id: string;
+    commission: string | null;
+    page_url: string;
+    category: string;
+    section: string | null;
+    motto: string | null;
+  }>;
+
+  let checked = 0;
+  let updated = 0;
+  let infantilesFixed = 0;
+  const updStmt = db.prepare(
+    `UPDATE reference_images SET category = ?, section = ?, motto = ?, title = ? WHERE id = ?`
+  );
+
+  await runWithConcurrency(
+    rows,
+    8,
+    async (row) => {
+      checked += 1;
+      try {
+        const res = await fetch(row.page_url, {
+          headers: { 'User-Agent': USER_AGENT },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!res.ok) return;
+        const html = await res.text();
+        const catMatch = html.match(
+          /class=["'][^"']*monument-identity-row__category[^"']*["'][^>]*>([^<]+)<\/span>/i
+        );
+        const category: FallaCategory = catMatch?.[1] && /infantil/i.test(catMatch[1])
+          ? 'infantil'
+          : 'grande';
+        const secMatch = html.match(/Secci[oó]n<\/dt>\s*<dd>([^<]+)<\/dd>/i);
+        const section = secMatch?.[1] ? decodeHtmlEntities(secMatch[1]).trim() || null : '';
+        const sloganMatch = html.match(
+          /class=["'][^"']*monument-identity-row__slogan[^"']*["'][^>]*>([\s\S]*?)<\/p>/i
+        );
+        const rawSlogan = sloganMatch?.[1]
+          ? decodeHtmlEntities(sloganMatch[1].replace(/<[^>]+>/g, ''))
+              .replace(/^[«"“]+|[»"”]+$/g, '')
+              .trim()
+          : '';
+        const cleanExistingMotto =
+          row.motto && !/^ficha de la falla\b|^sin lema$/i.test(row.motto) ? row.motto : null;
+        const motto = (rawSlogan && !/^sin lema$/i.test(rawSlogan) ? rawSlogan : cleanExistingMotto) || null;
+        const commission = row.commission || '';
+        const title = motto ? `${commission} — ${motto}` : commission;
+
+        updStmt.run(category, section || null, motto, title, row.id);
+        updated += 1;
+        if (category === 'infantil' && row.category !== 'infantil') {
+          infantilesFixed += 1;
+        }
+      } catch {
+        // Ignore single page error
+      }
+    },
+    30
+  );
+
+  return { checked, updated, infantilesFixed };
 }
