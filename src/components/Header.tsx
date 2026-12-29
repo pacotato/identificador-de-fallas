@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   History,
   Database,
-  ChevronDown,
+  Languages,
   Check,
 } from 'lucide-react';
 import type { Language } from '../types';
@@ -142,9 +142,6 @@ export function Header({
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
 
-  const activeLang =
-    LANGUAGE_OPTIONS.find((opt) => opt.code === language) ?? LANGUAGE_OPTIONS[0];
-
   useEffect(() => {
     if (!langMenuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
@@ -180,20 +177,14 @@ export function Header({
           <div className="lang-dropdown" ref={langMenuRef}>
             <button
               type="button"
-              className="nav-btn lang-trigger"
+              className="nav-btn icon-only lang-trigger"
               onClick={() => setLangMenuOpen((open) => !open)}
               aria-haspopup="listbox"
               aria-expanded={langMenuOpen}
               aria-label={t.languageLabel}
               title={t.languageLabel}
             >
-              <LanguageFlag code={activeLang.code} />
-              <span className="lang-trigger-name">{activeLang.nativeName}</span>
-              <ChevronDown
-                size={13}
-                className={`lang-chevron ${langMenuOpen ? 'open' : ''}`}
-                aria-hidden="true"
-              />
+              <Languages size={17} aria-hidden="true" />
             </button>
 
             {langMenuOpen && (

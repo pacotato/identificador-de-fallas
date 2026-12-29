@@ -702,6 +702,24 @@ select {
   background: var(--terracotta-dark);
 }
 
+.btn-confirm-yes {
+  background: var(--emerald);
+  color: #fff;
+}
+
+.btn-confirm-yes:hover:not(:disabled) {
+  background: #155c37;
+}
+
+.btn-confirm-no {
+  background: var(--terracotta);
+  color: #fff;
+}
+
+.btn-confirm-no:hover:not(:disabled) {
+  background: var(--terracotta-dark);
+}
+
 .btn-secondary {
   background: var(--surface);
   color: var(--ink);

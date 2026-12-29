@@ -1854,7 +1854,7 @@ export async function indexCendraDigitalFallas(maxNewImages = 2500): Promise<{
   }
 
   const existingIds = getExistingReferenceIds('cendra');
-  const clampedLimit = Math.max(20, Math.min(4000, maxNewImages));
+  const clampedLimit = Math.max(20, Math.min(10000, maxNewImages));
 
   progress = {
     running: true,
@@ -2065,7 +2065,7 @@ export async function indexDistritoFallas(maxNewImages = 800): Promise<{
   }
 
   const existingIds = getExistingReferenceIds('distritofallas');
-  const clampedLimit = Math.max(20, Math.min(2500, maxNewImages));
+  const clampedLimit = Math.max(20, Math.min(5000, maxNewImages));
 
   progress = {
     running: true,
@@ -2234,7 +2234,7 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
   }
 
   const existingIds = getExistingReferenceIds('bdfallas');
-  const clampedLimit = Math.max(20, Math.min(8000, maxNewImages));
+  const clampedLimit = Math.max(20, Math.min(25000, maxNewImages));
 
   progress = {
     running: true,
@@ -2282,7 +2282,7 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
 
     await runWithConcurrency(
       selectedUrls,
-      6,
+      8,
       async (pageUrl) => {
         progress.processed += 1;
         const idMatch = pageUrl.match(/\/(\d+)\/?$/);
@@ -2390,7 +2390,7 @@ export async function indexBDFallas(maxNewImages = 2000): Promise<{
           // Ignore individual parse/network failures
         }
       },
-      50
+      25
     );
 
     const stats = getDatabaseStats();

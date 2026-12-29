@@ -250,7 +250,7 @@ export function ResultCard({
           <div className="verify-actions">
             <button
               type="button"
-              className="btn btn-primary btn-lg"
+              className="btn btn-confirm-yes btn-lg"
               onClick={handleAcceptCurrent}
               disabled={isAnalyzing}
             >
@@ -259,7 +259,7 @@ export function ResultCard({
             </button>
             <button
               type="button"
-              className="btn btn-secondary btn-lg"
+              className="btn btn-confirm-no btn-lg"
               onClick={handleRejectCurrent}
               disabled={isAnalyzing}
             >
