@@ -143,7 +143,7 @@ export function UploadZone({
               </button>
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-secondary camera-btn"
                 onClick={() => cameraInputRef.current?.click()}
               >
                 <Camera size={16} />
@@ -211,6 +211,12 @@ export function UploadZone({
                 type="text"
                 value={userHint}
                 onChange={(e) => onUserHintChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isAnalyzing && (!hasResult || canReanalyzeWithChanges)) {
+                    e.preventDefault();
+                    onAnalyze();
+                  }
+                }}
                 placeholder={t.optionalHintPlaceholder}
                 disabled={isAnalyzing}
                 maxLength={300}

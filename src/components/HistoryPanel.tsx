@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Trash2, X, Clock } from 'lucide-react';
 import type { HistoryEntry } from '../types';
 import type { Translations } from '../i18n';
@@ -21,6 +22,15 @@ export function HistoryPanel({
   onDelete,
   onClearAll,
 }: HistoryPanelProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (

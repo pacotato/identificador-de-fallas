@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { Header } from './components/Header';
 import { UploadZone } from './components/UploadZone';
 import { ResultCard } from './components/ResultCard';
@@ -78,6 +78,9 @@ export function App() {
   const [viewingHistory, setViewingHistory] = useState(false);
   const [rejectedCandidates, setRejectedCandidates] = useState<RejectedCandidate[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const resultAnchorRef = useRef<HTMLDivElement>(null);
   const translationCacheRef = useRef<Map<string, FallaIdentification>>(new Map());
   const latestLangRequestRef = useRef<number>(0);
 
@@ -92,6 +95,23 @@ export function App() {
     document.documentElement.lang = langMeta?.htmlLang ?? 'es';
     document.title = t.pageTitle;
   }, [language, t.pageTitle]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!result) return;
+    if (typeof window !== 'undefined' && window.innerWidth <= 920) {
+      window.requestAnimationFrame(() => {
+        resultAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, [result?.analyzedAt, activeExample?.id]);
 
   useEffect(() => {
     let active = true;
@@ -521,6 +541,15 @@ export function App() {
       return updated;
     });
 
+    setToastMessage(t.galleryPhotoRemovedToast);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2600);
+
     // 2. Persist rejection to SQLite + Turso (anti-troll: hidden immediately for this user, globally at >=2 voters)
     const urlsToFlag = [photo.imageUrl];
     if (photo.fullImageUrl && photo.fullImageUrl !== photo.imageUrl) {
@@ -605,7 +634,16 @@ export function App() {
     saveHistory([]);
   };
 
-  const showSplitLayout = Boolean(image && result);
+  const isVisualVerificationActive = Boolean(
+    !activeExample &&
+      !viewingHistory &&
+      image &&
+      result?.isFalla &&
+      result.requiresVisualConfirmation &&
+      (result.visualCandidates?.length ?? 0) > 0
+  );
+  const showSplitLayout = Boolean(image && result && !isVisualVerificationActive);
+  const showUploadPanel = Boolean((!result || image) && !isVisualVerificationActive);
 
   return (
     <div className="app-shell">
@@ -647,7 +685,7 @@ export function App() {
         )}
 
         <div className={`workspace ${showSplitLayout ? 'split' : 'single'}`}>
-          {(!result || image) && (
+          {showUploadPanel && (
             <div className={showSplitLayout ? 'workspace-left' : 'workspace-center'}>
               <UploadZone
                 t={t}
@@ -676,7 +714,10 @@ export function App() {
           )}
 
           {result && (
-            <div className={showSplitLayout ? 'workspace-right' : 'workspace-center-wide'}>
+            <div
+              ref={resultAnchorRef}
+              className={showSplitLayout ? 'workspace-right' : 'workspace-center-wide'}
+            >
               <ResultCard
                 t={t}
                 result={result}
@@ -685,6 +726,8 @@ export function App() {
                 isHistoryView={viewingHistory}
                 isAnalyzing={isAnalyzing}
                 galleryLoading={galleryLoading}
+                userHint={userHint}
+                onUserHintChange={setUserHint}
                 onNewAnalysis={handleClearImage}
                 onForceAiReanalyze={() => void runAnalyze(true, rejectedCandidates)}
                 onConfirmCandidate={handleConfirmCandidate}
@@ -696,6 +739,13 @@ export function App() {
           )}
         </div>
       </main>
+
+      {toastMessage && (
+        <div className="toast-pill" role="status" aria-live="polite">
+          <CheckCircle2 size={15} />
+          <span>{toastMessage}</span>
+        </div>
+      )}
 
       <DatabaseDrawer
         open={databaseOpen}

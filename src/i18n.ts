@@ -99,6 +99,7 @@ export interface Translations {
   galleryTitle: string;
   galleryLoading: string;
   rejectGalleryPhoto: string;
+  galleryPhotoRemovedToast: string;
   sketchTag: string;
   errorHighDemand: string;
   errorRateLimit: string;
@@ -220,6 +221,7 @@ const ES: Translations = {
   galleryTitle: 'Fotos de esta falla',
   galleryLoading: 'Buscando más fotos…',
   rejectGalleryPhoto: 'No es esta falla',
+  galleryPhotoRemovedToast: 'Foto descartada · ¡Gracias por avisar!',
   sketchTag: 'Boceto',
   errorHighDemand:
     'El servicio de IA está teniendo mucha demanda en este momento. Es temporal; inténtalo de nuevo en unos segundos.',
@@ -345,6 +347,7 @@ const VA: Translations = {
   galleryTitle: 'Fotos d’esta falla',
   galleryLoading: 'Buscant més fotos…',
   rejectGalleryPhoto: 'No és esta falla',
+  galleryPhotoRemovedToast: 'Foto descartada · Gràcies per avisar!',
   sketchTag: 'Esbós',
   errorHighDemand:
     'El servici d’IA té molta demanda en este moment. És temporal; torna-ho a intentar en uns segons.',
@@ -470,6 +473,7 @@ const EN: Translations = {
   galleryTitle: 'Photos of this falla',
   galleryLoading: 'Loading more photos…',
   rejectGalleryPhoto: 'Not this falla',
+  galleryPhotoRemovedToast: 'Photo removed · Thanks for letting us know!',
   sketchTag: 'Sketch',
   errorHighDemand:
     'The AI service is currently experiencing high demand. This is temporary—please try again in a few seconds.',
@@ -595,6 +599,7 @@ const FR: Translations = {
   galleryTitle: 'Photos de cette falla',
   galleryLoading: 'Recherche d’autres photos…',
   rejectGalleryPhoto: 'Pas cette falla',
+  galleryPhotoRemovedToast: 'Photo retirée · Merci pour votre signalement !',
   sketchTag: 'Esquisse',
   errorHighDemand:
     'Le service d’IA connaît actuellement une forte demande. C’est temporaire, veuillez réessayer dans quelques secondes.',
@@ -720,6 +725,7 @@ const DE: Translations = {
   galleryTitle: 'Fotos dieser Falla',
   galleryLoading: 'Weitere Fotos werden geladen…',
   rejectGalleryPhoto: 'Nicht diese Falla',
+  galleryPhotoRemovedToast: 'Foto entfernt · Danke für den Hinweis!',
   sketchTag: 'Entwurf',
   errorHighDemand:
     'Der KI-Dienst ist derzeit stark ausgelastet. Das ist vorübergehend – bitte versuche es in einigen Sekunden erneut.',
@@ -845,6 +851,7 @@ const IT: Translations = {
   galleryTitle: 'Foto di questa falla',
   galleryLoading: 'Caricamento altre foto…',
   rejectGalleryPhoto: 'Non è questa falla',
+  galleryPhotoRemovedToast: 'Foto rimossa · Grazie per la segnalazione!',
   sketchTag: 'Bozzetto',
   errorHighDemand:
     'Il servizio di IA sta registrando un’elevata richiesta in questo momento. È temporaneo: riprova tra qualche secondo.',

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -36,6 +36,8 @@ interface ResultCardProps {
   isHistoryView?: boolean;
   isAnalyzing?: boolean;
   galleryLoading?: boolean;
+  userHint?: string;
+  onUserHintChange?: (value: string) => void;
   onNewAnalysis: () => void;
   onForceAiReanalyze?: () => void;
   onConfirmCandidate?: (candidate: VisualCandidate) => void;
@@ -56,6 +58,8 @@ export function ResultCard({
   isHistoryView,
   isAnalyzing,
   galleryLoading,
+  userHint = '',
+  onUserHintChange,
   onNewAnalysis,
   onForceAiReanalyze,
   onConfirmCandidate,
@@ -72,6 +76,8 @@ export function ResultCard({
   const [imgFallbackDirect, setImgFallbackDirect] = useState<Record<string, boolean>>({});
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [lightboxFallbackStage, setLightboxFallbackStage] = useState<number>(0);
+  const [verifyZoom, setVerifyZoom] = useState<{ src: string; caption: string } | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
 
   const galleryPhotos = result.confirmedGallery ?? [];
 
@@ -82,7 +88,17 @@ export function ResultCard({
     setImgFallbackDirect({});
     setLightboxIdx(null);
     setLightboxFallbackStage(0);
+    setVerifyZoom(null);
   }, [result.analyzedAt, result.requiresVisualConfirmation]);
+
+  useEffect(() => {
+    if (!verifyZoom) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setVerifyZoom(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [verifyZoom]);
 
   useEffect(() => {
     if (lightboxIdx === null) return;
@@ -174,14 +190,29 @@ export function ResultCard({
 
           <div className="verify-grid">
             <figure className="verify-photo-card">
-              <div className="verify-photo-frame">
+              <button
+                type="button"
+                className="verify-photo-frame verify-photo-btn"
+                onClick={() =>
+                  setVerifyZoom({ src: image!.previewUrl, caption: t.verifyYourPhoto })
+                }
+                title={t.verifyYourPhoto}
+              >
                 <img src={image!.previewUrl} alt={t.verifyYourPhoto} />
-              </div>
+                <span className="gallery-zoom-badge" aria-hidden="true">
+                  <Maximize2 size={12} />
+                </span>
+              </button>
               <figcaption className="verify-caption">{t.verifyYourPhoto}</figcaption>
             </figure>
 
             <figure className="verify-photo-card candidate">
-              <div className="verify-photo-frame">
+              <button
+                type="button"
+                className="verify-photo-frame verify-photo-btn"
+                onClick={() => setVerifyZoom({ src: refSrc, caption: t.verifyFoundPhoto })}
+                title={t.verifyFoundPhoto}
+              >
                 <img
                   src={refSrc}
                   alt={activeCandidate.commission ?? t.verifyFoundPhoto}
@@ -192,7 +223,10 @@ export function ResultCard({
                     }
                   }}
                 />
-              </div>
+                <span className="gallery-zoom-badge" aria-hidden="true">
+                  <Maximize2 size={12} />
+                </span>
+              </button>
               <figcaption className="verify-caption">
                 <span>{t.verifyFoundPhoto}</span>
                 {activeCandidate.referencePageUrl && (
@@ -233,6 +267,37 @@ export function ResultCard({
               {t.verifyNo}
             </button>
           </div>
+
+          {verifyZoom && (
+            <div
+              className="overlay-backdrop lightbox-backdrop"
+              onClick={() => setVerifyZoom(null)}
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="icon-close-btn lightbox-close"
+                  onClick={() => setVerifyZoom(null)}
+                  aria-label={t.closeLabel}
+                >
+                  <X size={17} />
+                </button>
+                <div className="lightbox-stage">
+                  <img
+                    src={verifyZoom.src}
+                    alt={verifyZoom.caption}
+                    className="lightbox-img"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+                <div className="lightbox-caption">
+                  <span className="lightbox-caption-text">{verifyZoom.caption}</span>
+                </div>
+              </div>
+            </div>
+          )}
         </section>
       );
     }
@@ -245,6 +310,26 @@ export function ResultCard({
         </div>
         <h2>{t.verifyNoneTitle}</h2>
         <p>{t.verifyNoneBody}</p>
+        {onUserHintChange && (
+          <div className="hint-field verify-hint-inline">
+            <label htmlFor="verify-retry-hint">{t.optionalHintLabel}</label>
+            <input
+              id="verify-retry-hint"
+              type="text"
+              value={userHint}
+              onChange={(e) => onUserHintChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isAnalyzing && onKeepSearching) {
+                  e.preventDefault();
+                  onKeepSearching(rejectedInBatch);
+                }
+              }}
+              placeholder={t.optionalHintPlaceholder}
+              disabled={isAnalyzing}
+              maxLength={300}
+            />
+          </div>
+        )}
         <div className="verify-actions-inline">
           {onKeepSearching && (
             <button
@@ -711,7 +796,25 @@ export function ResultCard({
                 <X size={17} />
               </button>
 
-              <div className="lightbox-stage">
+              <div
+                className="lightbox-stage"
+                onTouchStart={(e) => {
+                  touchStartXRef.current = e.touches[0]?.clientX ?? null;
+                }}
+                onTouchEnd={(e) => {
+                  if (touchStartXRef.current === null || galleryPhotos.length <= 1) return;
+                  const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+                  const deltaX = endX - touchStartXRef.current;
+                  touchStartXRef.current = null;
+                  if (Math.abs(deltaX) >= 48) {
+                    setLightboxIdx(
+                      deltaX < 0
+                        ? (lightboxIdx + 1) % galleryPhotos.length
+                        : (lightboxIdx - 1 + galleryPhotos.length) % galleryPhotos.length
+                    );
+                  }
+                }}
+              >
                 {galleryPhotos.length > 1 && (
                   <button
                     type="button"
