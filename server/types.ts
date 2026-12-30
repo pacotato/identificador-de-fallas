@@ -19,7 +19,8 @@ export type ReferenceSource =
   | 'donfalleret'
   | 'vivelasfallas'
   | 'fallasdeespecial'
-  | 'gremioartistas';
+  | 'gremioartistas'
+  | 'community';
 
 export type MatchSource =
   | 'local_archive'
@@ -116,6 +117,11 @@ export interface AnalysisDiagnostics {
   detectivePassUsed?: boolean;
   detectiveCatalogHits?: number;
   detectiveWebHits?: number;
+  semanticSearchUsed?: boolean;
+  semanticMatchesCount?: number;
+  autoCropUsed?: boolean;
+  ocrTextsCount?: number;
+  hintFilterUsed?: boolean;
   geminiSearchUsed: boolean;
   localImagesChecked: number;
   gpsNearbyCount: number;
@@ -263,6 +269,8 @@ export interface FallaIdentification {
   catalogCrossCheck?: string | null;
   visualClues: string[];
   searchKeywords?: string[];
+  detectedTexts?: string[];
+  monumentBox?: [number, number, number, number] | null;
   summary: string;
   alternatives: FallaCandidate[];
   sources: GroundingSource[];

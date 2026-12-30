@@ -1,0 +1,206 @@
+import 'dotenv/config';
+import {
+  ensureTursoVectorSchema,
+  getExistingTursoVectorIds,
+  getTursoVectorCount,
+  isTursoConfigured,
+  upsertTursoReferenceVectorsBatch,
+  type TursoVectorRecord,
+} from './cloud-store.js';
+import { getDb, loadSeedSnapshotIfEmptyAsync } from './db.js';
+import { fetchReferenceImageAsBase64 } from './lens.js';
+import { embedImageWithGemini } from './providers.js';
+import type { FallaCategory, ReferenceSource } from './types.js';
+
+interface CandidateRow {
+  id: string;
+  source: ReferenceSource;
+  title: string;
+  year: number | null;
+  commission: string | null;
+  artist: string | null;
+  motto: string | null;
+  category: FallaCategory;
+  section: string | null;
+  page_url: string;
+  thumb_url: string;
+}
+
+/**
+ * Selects high-impact priority monuments from our 51,000-image catalog to embed first:
+ * 1) Plaza del Ayuntamiento / Falla Municipal (all years, Grande + Infantil)
+ * 2) Sección Especial (all years, Grande + Infantil)
+ * 3) 1ªA / 1ª & Ninot Indultat
+ * 4) Recent complete records (2020–2026) with real photos (non-bocetos first)
+ * 5) Remaining historical & neighborhood real photos (skipping low-res or broken entries)
+ */
+function selectPriorityCandidates(existingIds: Set<string>, limit: number): TursoVectorRecord[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, source, title, year, commission, artist, motto, category, section, page_url, thumb_url
+       FROM reference_images
+       WHERE thumb_url IS NOT NULL AND thumb_url != ''
+       ORDER BY
+         CASE
+           WHEN lower(COALESCE(commission, '') || ' ' || title) LIKE '%ayuntamiento%'
+             OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%ajuntament%'
+             OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%municipal%' THEN 1
+           WHEN lower(COALESCE(section, '') || ' ' || title) LIKE '%especial%'
+             OR source = 'fallasdeespecial' THEN 2
+           WHEN lower(COALESCE(section, '')) LIKE '1%'
+             OR lower(title) LIKE '%ninot indultat%' THEN 3
+           WHEN source != 'valencia_boceto' AND year >= 2020 AND artist IS NOT NULL THEN 4
+           WHEN source != 'valencia_boceto' AND year >= 2000 AND commission IS NOT NULL THEN 5
+           WHEN source != 'valencia_boceto' THEN 6
+           ELSE 7
+         END ASC,
+         CASE WHEN source = 'bdfallas' THEN 0 WHEN source = 'wikimedia' THEN 1 WHEN source = 'cendra' THEN 2 ELSE 3 END ASC,
+         COALESCE(year, 0) DESC`
+    )
+    .all() as unknown as CandidateRow[];
+
+  // Deduplicate so we cover MANY distinct monuments first (at most 2 angles per commission+year+category in early batches)
+  const perFallaCount = new Map<string, number>();
+  const primaryPass: TursoVectorRecord[] = [];
+  const secondaryPass: TursoVectorRecord[] = [];
+
+  for (const r of rows) {
+    if (existingIds.has(r.id)) continue;
+    const rec: TursoVectorRecord = {
+      id: r.id,
+      source: r.source,
+      title: r.title,
+      year: r.year,
+      commission: r.commission,
+      artist: r.artist,
+      motto: r.motto,
+      category: r.category,
+      section: r.section,
+      pageUrl: r.page_url,
+      thumbUrl: r.thumb_url,
+    };
+
+    const key = `${r.year ?? 'x'}|${(r.commission ?? r.title).toLowerCase().slice(0, 40)}|${r.category}`;
+    const seen = perFallaCount.get(key) ?? 0;
+    if (seen < 2) {
+      perFallaCount.set(key, seen + 1);
+      primaryPass.push(rec);
+    } else {
+      secondaryPass.push(rec);
+    }
+    if (primaryPass.length >= limit) break;
+  }
+
+  return [...primaryPass, ...secondaryPass].slice(0, limit);
+}
+
+async function run(): Promise<void> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    console.error('[vectorize] Missing GEMINI_API_KEY');
+    process.exit(1);
+  }
+  if (!isTursoConfigured()) {
+    console.error('[vectorize] Missing TURSO_DATABASE_URL / TURSO_AUTH_TOKEN');
+    process.exit(1);
+  }
+
+  const limit = Math.max(1, Number(process.env.VECTOR_LIMIT) || 500);
+  const concurrency = Math.max(1, Math.min(6, Number(process.env.VECTOR_CONCURRENCY) || 4));
+  const delayMs = Math.max(0, Number(process.env.VECTOR_DELAY_MS) || 120);
+
+  await loadSeedSnapshotIfEmptyAsync();
+
+  const schemaOk = await ensureTursoVectorSchema();
+  if (!schemaOk) {
+    console.error('[vectorize] Failed to ensure Turso vector schema / idx_ref_vec');
+    process.exit(1);
+  }
+
+  const existingIds = await getExistingTursoVectorIds();
+  const candidates = selectPriorityCandidates(existingIds, limit);
+  console.log(
+    `[vectorize] Turso already has ${existingIds.size} vectors. Selected ${candidates.length} new priority monuments (concurrency=${concurrency}).`
+  );
+
+  if (candidates.length === 0) {
+    console.log('[vectorize] Nothing left to vectorize!');
+    return;
+  }
+
+  let processed = 0;
+  let embedded = 0;
+  let uploaded = 0;
+  let skippedDownload = 0;
+  let failedEmbed = 0;
+  let consecutiveEmbedFails = 0;
+  let stoppedEarly = false;
+
+  const pendingBatch: Array<{ rec: TursoVectorRecord; embedding: number[] }> = [];
+
+  const flushBatch = async () => {
+    if (pendingBatch.length === 0) return;
+    const chunk = pendingBatch.splice(0, pendingBatch.length);
+    const ok = await upsertTursoReferenceVectorsBatch(chunk);
+    uploaded += ok;
+  };
+
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < candidates.length && !stoppedEarly) {
+      const idx = cursor++;
+      const rec = candidates[idx];
+      processed++;
+
+      const b64 = await fetchReferenceImageAsBase64(rec.thumbUrl, 384);
+      if (!b64) {
+        skippedDownload++;
+        continue;
+      }
+
+      const vec = await embedImageWithGemini(b64, 'image/jpeg', apiKey);
+      if (!vec) {
+        failedEmbed++;
+        consecutiveEmbedFails++;
+        if (consecutiveEmbedFails >= 8) {
+          console.warn(
+            `[vectorize] Stopping gracefully after ${consecutiveEmbedFails} consecutive embedding failures (likely free-tier RPM/RPD quota).`
+          );
+          stoppedEarly = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+
+      consecutiveEmbedFails = 0;
+      embedded++;
+      pendingBatch.push({ rec, embedding: vec });
+
+      if (pendingBatch.length >= 15) {
+        await flushBatch();
+      }
+
+      if (embedded % 50 === 0) {
+        console.log(
+          `[vectorize] Progress: processed=${processed}/${candidates.length}, embedded=${embedded}, uploaded=${uploaded}, skippedImg=${skippedDownload}, failedEmbed=${failedEmbed}`
+        );
+      }
+
+      if (delayMs > 0) {
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  await flushBatch();
+
+  const totalNow = await getTursoVectorCount(true);
+  console.log(
+    `[vectorize] Done! processed=${processed}, embedded=${embedded}, uploaded=${uploaded}, skippedImg=${skippedDownload}, failedEmbed=${failedEmbed}, totalInTurso=${totalNow}`
+  );
+}
+
+void run();

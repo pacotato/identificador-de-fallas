@@ -15,9 +15,11 @@ import {
   getDb,
   listReferenceImages,
   loadSeedSnapshotIfEmpty,
+  parseUserHintFilters,
   recordCommunityConfirmation,
   recordCommunityRejection,
   recordGalleryPhotoRejection,
+  searchCatalogByFilters,
   searchCatalogByKeywords,
 } from './db.js';
 import {
@@ -710,4 +712,95 @@ test('anti-troll gallery photo rejections exclude immediately for reporter and g
   } finally {
     cleanup();
   }
+});
+
+test('parseIdentificationResponse extracts forensic OCR detectedTexts and validates monumentBox', () => {
+  const raw = JSON.stringify({
+    isFalla: true,
+    year: 1984,
+    artist: 'Vicente Agulleiro',
+    commission: 'Na Jordana',
+    category: 'grande',
+    confidence: 'media',
+    confidenceScore: 70,
+    fieldCertainty: { year: 'probable', artist: 'probable', commission: 'probable' },
+    visualClues: ['Cartel en la base'],
+    detectedTexts: ['  Na Jordana ', '1984', 'C/ Salvador Giner', 'Na Jordana', 'x'],
+    monumentBox: [110.4, 200.2, 890.8, 780.1],
+    summary: 'Falla en la plaza.',
+    alternatives: [],
+  });
+
+  const parsed = parseIdentificationResponse({
+    rawText: raw,
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    matchSource: 'ai_vision',
+    sources: [],
+  });
+
+  assert.deepEqual(parsed.detectedTexts, ['Na Jordana', '1984', 'C/ Salvador Giner']);
+  assert.deepEqual(parsed.monumentBox, [110, 200, 891, 780]);
+
+  // Invalid/inverted monumentBox must be dropped to null
+  const rawBadBox = JSON.stringify({
+    isFalla: true,
+    year: null,
+    artist: null,
+    commission: null,
+    category: 'grande',
+    confidence: 'baja',
+    confidenceScore: 30,
+    fieldCertainty: { year: 'desconocido', artist: 'desconocido', commission: 'desconocido' },
+    visualClues: [],
+    monumentBox: [500, 500, 510, 510],
+    summary: 'Sin datos.',
+    alternatives: [],
+  });
+  const parsedBad = parseIdentificationResponse({
+    rawText: rawBadBox,
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    matchSource: 'ai_vision',
+    sources: [],
+  });
+  assert.equal(parsedBad.monumentBox, null);
+});
+
+test('parseUserHintFilters extracts decades, exact/short years, modality, and bilingual tokens', () => {
+  const f1 = parseUserHintFilters('Creo que es una falla infantil de los años 80 en Ruzafa');
+  assert.equal(f1.yearMin, 1980);
+  assert.equal(f1.yearMax, 1989);
+  assert.equal(f1.category, 'infantil');
+  assert.ok(f1.cleanTokens.includes('ruzafa'));
+  assert.equal(f1.hasStructuredFilter, true);
+
+  const f2 = parseUserHintFilters('Falla grande del 92 en Islas Canarias');
+  assert.equal(f2.exactYear, 1992);
+  assert.equal(f2.yearMin, 1992);
+  assert.equal(f2.yearMax, 1992);
+  assert.equal(f2.category, 'grande');
+  assert.ok(f2.cleanTokens.includes('islas'));
+  assert.ok(f2.cleanTokens.includes('canarias'));
+
+  const f3 = parseUserHintFilters('90s Plaza del Pilar');
+  assert.equal(f3.yearMin, 1990);
+  assert.equal(f3.yearMax, 1999);
+  assert.ok(f3.cleanTokens.includes('pilar'));
+});
+
+test('searchCatalogByFilters filters across all 51k catalog records with decade + modality + bilingual query', () => {
+  loadSeedSnapshotIfEmpty();
+  const hits = searchCatalogByFilters({
+    keywords: ['islas canarias'],
+    yearMin: 2020,
+    yearMax: 2026,
+    category: 'infantil',
+    limit: 10,
+  });
+  assert.ok(hits.length >= 1, 'Expected at least 1 Infantil hit for Islas Canarias in 2020-2026');
+  assert.ok(hits.every((h) => h.category === 'infantil'));
+  assert.ok(hits.every((h) => h.year !== null && h.year >= 2020 && h.year <= 2026));
 });

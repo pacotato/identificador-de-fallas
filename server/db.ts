@@ -4,7 +4,7 @@ import readline from 'node:readline';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { matchesBilingualQuery } from './valencia-names.js';
+import { expandBilingualTokenVariants, foldForSearch, matchesBilingualQuery } from './valencia-names.js';
 import type {
   ArchivedFalla,
   DatabaseStats,
@@ -404,10 +404,199 @@ export function searchHistoricalFallas(query: string, limit = 40): HistoricalFal
   }));
 }
 
-export function searchCatalogByKeywords(
-  keywords: string[],
-  limit = 8
-): Array<{
+export interface ParsedUserHintFilters {
+  yearMin: number | null;
+  yearMax: number | null;
+  exactYear: number | null;
+  category: FallaCategory | null;
+  cleanTokens: string[];
+  hasStructuredFilter: boolean;
+}
+
+const HINT_FILLER_WORDS = new Set([
+  'falla',
+  'fallas',
+  'falles',
+  'valencia',
+  'monumento',
+  'ninot',
+  'ninots',
+  'creo',
+  'parece',
+  'puede',
+  'podria',
+  'quizas',
+  'quiza',
+  'sobre',
+  'cerca',
+  'zona',
+  'barrio',
+  'barri',
+  'calle',
+  'carrer',
+  'plaza',
+  'placa',
+  'anos',
+  'anys',
+  'ano',
+  'any',
+  'decada',
+  'epoc',
+  'epoca',
+  'años',
+  'año',
+  'grande',
+  'gran',
+  'mayor',
+  'adulta',
+  'principal',
+  'infantil',
+  'xiqueta',
+  'chica',
+  'pequena',
+  'esta',
+  'este',
+  'para',
+  'entre',
+  'unos',
+  'unas',
+  'desde',
+  'hasta',
+  'think',
+  'maybe',
+  'around',
+  'near',
+  'years',
+  'decade',
+  'kids',
+  'children',
+  'large',
+  'small',
+]);
+
+/**
+ * Parses natural-language user hints into hard structured filters (exact year, decade range,
+ * modality grande/infantil) plus clean searchable commission/artist/neighborhood tokens.
+ */
+export function parseUserHintFilters(hint?: string): ParsedUserHintFilters {
+  if (!hint || !hint.trim()) {
+    return {
+      yearMin: null,
+      yearMax: null,
+      exactYear: null,
+      category: null,
+      cleanTokens: [],
+      hasStructuredFilter: false,
+    };
+  }
+
+  const norm = normalizeForCompare(hint);
+  let yearMin: number | null = null;
+  let yearMax: number | null = null;
+  let exactYear: number | null = null;
+  let category: FallaCategory | null = null;
+
+  // 1) Category (infantil vs grande)
+  if (/\b(infantil|infantils|xiqueta|chica|pequena|kids|children|kinder)\b/.test(norm)) {
+    category = 'infantil';
+  } else if (/\b(grande|gran|mayor|adulta|principal|major)\b/.test(norm)) {
+    category = 'grande';
+  }
+
+  // 2) Explicit 4-digit year range (e.g. "1980-1985", "entre 1975 y 1982")
+  const rangeMatch = norm.match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\s*(?:a|y|al|to|and|\s)\s*(18[8-9]\d|19\d{2}|20[0-3]\d)\b/);
+  if (rangeMatch) {
+    const y1 = Number(rangeMatch[1]);
+    const y2 = Number(rangeMatch[2]);
+    yearMin = Math.min(y1, y2);
+    yearMax = Math.max(y1, y2);
+  }
+
+  // 3) Decades (e.g. "años 80", "anys 90", "80s", "1980s", "decada de los 70", "ochenta", "vuitanta")
+  if (yearMin === null) {
+    const decade4Match = norm.match(/\b(19[3-9]0|20[0-2]0)s\b/);
+    const decadePrefixMatch = norm.match(/\b(?:anos|anys|decada|los|els|las|les|epoc|epoca)\s+(?:de\s+)?(?:los\s+|els\s+)?(30|40|50|60|70|80|90|2000|2010|2020)s?\b/);
+    const decadeShortSMatch = norm.match(/\b(30|40|50|60|70|80|90)s\b/);
+    const wordDecades: Array<[RegExp, number]> = [
+      [/\b(cuarenta|quaranta|forties)\b/, 1940],
+      [/\b(cincuenta|cinquanta|fifties)\b/, 1950],
+      [/\b(sesenta|seixanta|sixties)\b/, 1960],
+      [/\b(setenta|setanta|seventies)\b/, 1970],
+      [/\b(ochenta|vuitanta|eighties)\b/, 1980],
+      [/\b(noventa|noranta|nineties)\b/, 1990],
+    ];
+
+    let startDecade: number | null = null;
+    if (decade4Match) {
+      startDecade = Number(decade4Match[1]);
+    } else if (decadePrefixMatch) {
+      const n = Number(decadePrefixMatch[1]);
+      startDecade = n >= 1900 ? n : 1900 + n;
+    } else if (decadeShortSMatch) {
+      startDecade = 1900 + Number(decadeShortSMatch[1]);
+    } else {
+      for (const [re, dec] of wordDecades) {
+        if (re.test(norm)) {
+          startDecade = dec;
+          break;
+        }
+      }
+    }
+
+    if (startDecade !== null) {
+      yearMin = startDecade;
+      yearMax = startDecade + 9;
+    }
+  }
+
+  // 4) Exact 4-digit year (e.g. "1981", "2024")
+  if (yearMin === null) {
+    const exactMatch = norm.match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/);
+    if (exactMatch) {
+      exactYear = Number(exactMatch[1]);
+      yearMin = exactYear;
+      yearMax = exactYear;
+    }
+  }
+
+  // 5) Short 2-digit year (e.g. "del 92", "ano 84", "en el 78")
+  if (yearMin === null) {
+    const shortYrMatch = norm.match(/\b(?:del|ano|any|en el|l)\s+(\d{2})\b/);
+    if (shortYrMatch) {
+      const n = Number(shortYrMatch[1]);
+      // Don't treat "del 80" if user didn't say "anos" — wait, "del 92" -> 1992, "del 04" -> 2004
+      const fullYear = n <= 30 ? 2000 + n : 1900 + n;
+      exactYear = fullYear;
+      yearMin = fullYear;
+      yearMax = fullYear;
+    }
+  }
+
+  // 6) Remaining clean tokens for bilingual commission / artist / neighborhood / motto search
+  const rawTokens = norm.split(' ').filter((w) => {
+    if (w.length < 3) return false;
+    if (/^\d{2,4}s?$/.test(w)) return false;
+    if (HINT_FILLER_WORDS.has(w)) return false;
+    if (/^(cuarenta|quaranta|cincuenta|cinquanta|sesenta|seixanta|setenta|setanta|ochenta|vuitanta|noventa|noranta|forties|fifties|sixties|seventies|eighties|nineties)$/.test(w)) {
+      return false;
+    }
+    return true;
+  });
+
+  const cleanTokens = Array.from(new Set(rawTokens)).slice(0, 8);
+  const hasStructuredFilter = Boolean(yearMin !== null || category !== null || cleanTokens.length > 0);
+
+  return {
+    yearMin,
+    yearMax,
+    exactYear,
+    category,
+    cleanTokens,
+    hasStructuredFilter,
+  };
+}
+
+export interface CatalogFilteredHit {
   source: 'Histórico Wikipedia' | 'Open Data València' | 'Banco de Imágenes';
   year: number | null;
   commission: string;
@@ -416,7 +605,21 @@ export function searchCatalogByKeywords(
   category: FallaCategory;
   section: string | null;
   url?: string;
-}> {
+  thumbUrl?: string;
+}
+
+/**
+ * Searches ALL 3 local tables (Historical 1887-2026, Open Data València, AND all 51,000+ reference_images)
+ * with optional hard year/decade & modality filters and bilingual ES <-> VA matching.
+ */
+export function searchCatalogByFilters(params: {
+  keywords: string[];
+  yearMin?: number | null;
+  yearMax?: number | null;
+  category?: FallaCategory | null;
+  limit?: number;
+}): CatalogFilteredHit[] {
+  const limit = params.limit ?? 10;
   const STOPWORDS = new Set([
     'falla',
     'fallas',
@@ -430,52 +633,96 @@ export function searchCatalogByKeywords(
     'figura',
     'figuras',
     'plaza',
+    'placa',
     'calle',
+    'carrer',
     'edificio',
     'edificios',
     'remate',
     'color',
     'colores',
+    'foto',
+    'imagen',
+    'ano',
+    'anos',
+    'any',
+    'anys',
   ]);
 
   const tokens = Array.from(
     new Set(
-      keywords
+      params.keywords
         .flatMap((k) => normalizeForCompare(k).split(' '))
-        .filter((w) => w.length >= 4 && !STOPWORDS.has(w))
+        .filter((w) => w.length >= 3 && !STOPWORDS.has(w) && !/^\d{1,2}$/.test(w))
     )
-  ).slice(0, 6);
+  ).slice(0, 10);
 
-  if (tokens.length === 0) return [];
+  const hasYearFilter = typeof params.yearMin === 'number' && typeof params.yearMax === 'number';
+  const hasCatFilter = params.category === 'grande' || params.category === 'infantil';
+
+  if (tokens.length === 0 && !hasYearFilter) return [];
 
   const db = getDb();
-  const scored: Array<{
-    score: number;
-    source: 'Histórico Wikipedia' | 'Open Data València' | 'Banco de Imágenes';
-    year: number | null;
-    commission: string;
-    artist: string | null;
-    motto: string | null;
-    category: FallaCategory;
-    section: string | null;
-    url?: string;
-  }> = [];
+  const scored: Array<CatalogFilteredHit & { score: number }> = [];
 
-  const scoreText = (haystack: string): number => {
-    const norm = normalizeForCompare(haystack);
+  const tokenVariants = tokens.map((tok) => ({
+    tok,
+    weight: tok.length >= 5 ? 1.5 : 1,
+    variants: expandBilingualTokenVariants(tok),
+  }));
+
+  const scoreFields = (fields: Array<string | number | null | undefined>, motto?: string | null): number => {
+    if (tokenVariants.length === 0) return 1;
+    const joined = fields
+      .filter((f): f is string | number => f !== null && f !== undefined && String(f).trim().length > 0)
+      .map(String)
+      .join(' ');
+    const hay = foldForSearch(joined);
+    if (!hay) return 0;
+
     let hits = 0;
-    for (const tok of tokens) {
-      if (norm.includes(tok)) hits++;
+    for (const tv of tokenVariants) {
+      if (tv.variants.some((v) => hay.includes(v))) {
+        hits += tv.weight;
+      }
+    }
+    if (hits > 0 && motto) {
+      const mNorm = foldForSearch(motto);
+      for (const tv of tokenVariants) {
+        if (tv.tok.length >= 4 && tv.variants.some((v) => mNorm.includes(v))) {
+          hits += 1.5;
+        }
+      }
     }
     return hits;
   };
 
-  // 1) Historical Fallas (1887–2026: Falla del Ayuntamiento & Sección Especial winners)
+  // Build SQL WHERE clauses so SQLite only scans the relevant year/category slice
+  const buildWhere = (tableHasCategory = true): { sql: string; args: Array<string | number> } => {
+    const clauses: string[] = [];
+    const args: Array<string | number> = [];
+    if (hasYearFilter) {
+      clauses.push('year >= ? AND year <= ?');
+      args.push(params.yearMin as number, params.yearMax as number);
+    }
+    if (tableHasCategory && hasCatFilter) {
+      clauses.push('category = ?');
+      args.push(params.category as string);
+    }
+    return {
+      sql: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
+      args,
+    };
+  };
+
+  // 1) Historical Fallas (4,113 records: 1887–2026)
+  const wHist = buildWhere(true);
   const histRows = db
     .prepare(
-      'SELECT year, commission, artist, motto, category, section, source_url FROM historical_fallas'
+      `SELECT year, commission, artist, motto, category, section, source_url
+       FROM historical_fallas ${wHist.sql}`
     )
-    .all() as Array<{
+    .all(...wHist.args) as Array<{
     year: number;
     commission: string;
     artist: string | null;
@@ -486,10 +733,10 @@ export function searchCatalogByKeywords(
   }>;
 
   for (const r of histRows) {
-    const hits = scoreText(`${r.commission} ${r.artist ?? ''} ${r.motto ?? ''}`);
+    const hits = scoreFields([r.commission, r.artist, r.motto, r.year], r.motto);
     if (hits > 0) {
       scored.push({
-        score: hits * 3 + (r.motto && scoreText(r.motto) > 0 ? 2 : 0),
+        score: hits * 3.2 + (r.artist ? 0.6 : 0) + (r.motto ? 0.4 : 0),
         source: 'Histórico Wikipedia',
         year: r.year,
         commission: r.commission,
@@ -502,12 +749,14 @@ export function searchCatalogByKeywords(
     }
   }
 
-  // 2) Official València Open Data catalog
+  // 2) Official València Open Data catalog (690 records)
+  const wOff = buildWhere(true);
   const offRows = db
     .prepare(
-      'SELECT year, commission, artist, motto, category, section, boceto_url FROM official_catalog'
+      `SELECT year, commission, artist, motto, category, section, boceto_url
+       FROM official_catalog ${wOff.sql}`
     )
-    .all() as Array<{
+    .all(...wOff.args) as Array<{
     year: number | null;
     commission: string;
     artist: string | null;
@@ -518,10 +767,10 @@ export function searchCatalogByKeywords(
   }>;
 
   for (const r of offRows) {
-    const hits = scoreText(`${r.commission} ${r.artist ?? ''} ${r.motto ?? ''}`);
+    const hits = scoreFields([r.commission, r.artist, r.motto, r.year], r.motto);
     if (hits > 0) {
       scored.push({
-        score: hits * 2 + (r.motto && scoreText(r.motto) > 0 ? 2 : 0),
+        score: hits * 2.5 + (r.artist ? 0.5 : 0),
         source: 'Open Data València',
         year: r.year,
         commission: r.commission,
@@ -530,17 +779,19 @@ export function searchCatalogByKeywords(
         category: r.category,
         section: r.section,
         url: r.boceto_url ?? undefined,
+        thumbUrl: r.boceto_url ?? undefined,
       });
     }
   }
 
-  // 3) Reference images titles (Wikimedia / Flickr)
+  // 3) ALL 51,000+ Reference Images across all 14 public sources (BDFallas, Wikimedia, Cendra, TotFalles, Distrito, etc.)
+  const wRef = buildWhere(true);
   const refRows = db
     .prepare(
-      `SELECT year, title, commission, artist, motto, category, section, page_url
-       FROM reference_images WHERE source IN ('wikimedia', 'flickr')`
+      `SELECT year, title, commission, artist, motto, category, section, page_url, thumb_url, source
+       FROM reference_images ${wRef.sql}`
     )
-    .all() as Array<{
+    .all(...wRef.args) as Array<{
     year: number | null;
     title: string;
     commission: string | null;
@@ -549,28 +800,33 @@ export function searchCatalogByKeywords(
     category: FallaCategory;
     section: string | null;
     page_url: string;
+    thumb_url: string;
+    source: ReferenceSource;
   }>;
 
   for (const r of refRows) {
-    const hits = scoreText(`${r.title} ${r.commission ?? ''} ${r.motto ?? ''}`);
+    const hits = scoreFields([r.commission, r.title, r.artist, r.motto, r.year], r.motto);
     if (hits > 0) {
+      const isRealPhoto = r.source !== 'valencia_boceto';
+      const metaBonus = (r.artist ? 0.8 : 0) + (r.motto ? 0.6 : 0) + (isRealPhoto ? 0.8 : 0);
       scored.push({
-        score: hits * 2,
+        score: hits * 2.4 + metaBonus,
         source: 'Banco de Imágenes',
         year: r.year,
         commission: r.commission ?? r.title,
         artist: r.artist,
-        motto: r.motto ?? r.title,
+        motto: r.motto ?? null,
         category: r.category,
         section: r.section,
         url: r.page_url,
+        thumbUrl: r.thumb_url,
       });
     }
   }
 
   scored.sort((a, b) => b.score - a.score);
   const seenKey = new Set<string>();
-  const unique = [];
+  const unique: CatalogFilteredHit[] = [];
   for (const item of scored) {
     const key = `${item.year ?? 'x'}-${normalizeForCompare(item.commission)}-${normalizeForCompare(item.motto ?? '')}`;
     if (seenKey.has(key)) continue;
@@ -584,10 +840,18 @@ export function searchCatalogByKeywords(
       category: item.category,
       section: item.section,
       url: item.url,
+      thumbUrl: item.thumbUrl,
     });
     if (unique.length >= limit) break;
   }
   return unique;
+}
+
+export function searchCatalogByKeywords(
+  keywords: string[],
+  limit = 8
+): CatalogFilteredHit[] {
+  return searchCatalogByFilters({ keywords, limit });
 }
 
 export function getDatabaseStats(): DatabaseStats {
@@ -1502,13 +1766,7 @@ export function listReferenceImages(
 ): ReferenceImageRecord[] {
   const db = getDb();
   const q = query.trim();
-  const hasSource =
-    source === 'wikimedia' ||
-    source === 'flickr' ||
-    source === 'valencia_boceto' ||
-    source === 'cendra' ||
-    source === 'bdfallas' ||
-    source === 'distritofallas';
+  const activeSource = source && source.trim().length > 0 ? source : null;
 
   type RefRow = {
     id: string;
@@ -1529,7 +1787,7 @@ export function listReferenceImages(
   let rows: RefRow[];
   if (q.length > 0) {
     const allRows = (
-      hasSource
+      activeSource
         ? db
             .prepare(
               `SELECT id, source, title, year, commission, artist, motto, category, section,
@@ -1538,7 +1796,7 @@ export function listReferenceImages(
                WHERE source = ?
                ORDER BY year DESC, CASE WHEN category = 'grande' THEN 0 ELSE 1 END, commission ASC, title ASC`
             )
-            .all(source)
+            .all(activeSource)
         : db
             .prepare(
               `SELECT id, source, title, year, commission, artist, motto, category, section,
@@ -1558,7 +1816,7 @@ export function listReferenceImages(
     }
   } else {
     rows = (
-      hasSource
+      activeSource
         ? db
             .prepare(
               `SELECT id, source, title, year, commission, artist, motto, category, section,
@@ -1568,7 +1826,7 @@ export function listReferenceImages(
                ORDER BY year DESC, indexed_at DESC
                LIMIT ?`
             )
-            .all(source, limit)
+            .all(activeSource, limit)
         : db
             .prepare(
               `SELECT id, source, title, year, commission, artist, motto, category, section,

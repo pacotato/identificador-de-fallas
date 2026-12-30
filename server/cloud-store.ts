@@ -4,7 +4,7 @@ import {
   type CommunityRejectionRecord,
   type GalleryPhotoRejectionRecord,
 } from './db.js';
-import type { FallaCategory } from './types.js';
+import type { FallaCategory, ReferenceImageRecord, ReferenceSource } from './types.js';
 
 interface TursoArg {
   type: 'text' | 'integer' | 'null';
@@ -160,6 +160,27 @@ export async function initTursoAndPullIntoLocalDb(): Promise<{
     {
       sql: `SELECT id, falla_key, commission, year, image_url, rejections_count, voter_hashes, created_at, updated_at
             FROM gallery_photo_rejections`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS reference_vectors (
+        id TEXT PRIMARY KEY,
+        source TEXT NOT NULL,
+        title TEXT NOT NULL,
+        year INTEGER,
+        commission TEXT,
+        artist TEXT,
+        motto TEXT,
+        category TEXT NOT NULL DEFAULT 'grande',
+        section TEXT,
+        page_url TEXT NOT NULL,
+        thumb_url TEXT NOT NULL,
+        embedding F16_BLOB(512) NOT NULL,
+        indexed_at TEXT NOT NULL
+      )`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS idx_ref_vec
+            ON reference_vectors (libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8'))`,
     },
   ]);
 
@@ -359,4 +380,231 @@ export async function pushCommunityConfirmationToTurso(
     },
   ]);
   return Boolean(res && !res.results?.[0]?.error);
+}
+
+// --- Cloud Semantic Vector Search (Turso F16_BLOB(512) + LM-DiskANN, 0 MB local RAM!) ---
+
+export interface TursoVectorRecord {
+  id: string;
+  source: ReferenceSource;
+  title: string;
+  year: number | null;
+  commission: string | null;
+  artist: string | null;
+  motto: string | null;
+  category: FallaCategory;
+  section: string | null;
+  pageUrl: string;
+  thumbUrl: string;
+}
+
+function formatVectorJson(embedding: number[]): string {
+  return `[${embedding.map((n) => (Number.isFinite(n) ? Number(n.toFixed(6)) : 0)).join(',')}]`;
+}
+
+export async function ensureTursoVectorSchema(): Promise<boolean> {
+  if (!isTursoConfigured()) return false;
+  const res = await execTurso([
+    {
+      sql: `CREATE TABLE IF NOT EXISTS reference_vectors (
+        id TEXT PRIMARY KEY,
+        source TEXT NOT NULL,
+        title TEXT NOT NULL,
+        year INTEGER,
+        commission TEXT,
+        artist TEXT,
+        motto TEXT,
+        category TEXT NOT NULL DEFAULT 'grande',
+        section TEXT,
+        page_url TEXT NOT NULL,
+        thumb_url TEXT NOT NULL,
+        embedding F16_BLOB(512) NOT NULL,
+        indexed_at TEXT NOT NULL
+      )`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS idx_ref_vec
+            ON reference_vectors (libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8'))`,
+    },
+  ]);
+  return Boolean(res && !res.results?.[0]?.error && !res.results?.[1]?.error);
+}
+
+export async function upsertTursoReferenceVector(
+  rec: TursoVectorRecord,
+  embedding512: number[]
+): Promise<boolean> {
+  if (!isTursoConfigured() || embedding512.length !== 512) return false;
+  const vecStr = formatVectorJson(embedding512);
+  const res = await execTurso([
+    {
+      sql: `INSERT OR REPLACE INTO reference_vectors (
+        id, source, title, year, commission, artist, motto, category, section,
+        page_url, thumb_url, embedding, indexed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, vector16(?), ?)`,
+      args: [
+        rec.id,
+        rec.source,
+        rec.title,
+        rec.year,
+        rec.commission,
+        rec.artist,
+        rec.motto,
+        rec.category,
+        rec.section,
+        rec.pageUrl,
+        rec.thumbUrl,
+        vecStr,
+        new Date().toISOString(),
+      ],
+    },
+  ]);
+  return Boolean(res && !res.results?.[0]?.error);
+}
+
+export async function upsertTursoReferenceVectorsBatch(
+  items: Array<{ rec: TursoVectorRecord; embedding: number[] }>
+): Promise<number> {
+  if (!isTursoConfigured() || items.length === 0) return 0;
+  const valid = items.filter((it) => it.embedding.length === 512);
+  if (valid.length === 0) return 0;
+  const now = new Date().toISOString();
+  const res = await execTurso(
+    valid.map(({ rec, embedding }) => ({
+      sql: `INSERT OR REPLACE INTO reference_vectors (
+        id, source, title, year, commission, artist, motto, category, section,
+        page_url, thumb_url, embedding, indexed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, vector16(?), ?)`,
+      args: [
+        rec.id,
+        rec.source,
+        rec.title,
+        rec.year,
+        rec.commission,
+        rec.artist,
+        rec.motto,
+        rec.category,
+        rec.section,
+        rec.pageUrl,
+        rec.thumbUrl,
+        formatVectorJson(embedding),
+        now,
+      ],
+    }))
+  );
+  if (!res?.results) return 0;
+  return res.results.filter((r) => r.type === 'ok' && !r.error).length;
+}
+
+export async function searchTursoSemanticVectors(
+  embedding512: number[],
+  opts?: {
+    limit?: number;
+    yearMin?: number | null;
+    yearMax?: number | null;
+    category?: FallaCategory | null;
+    minSimilarity?: number;
+  }
+): Promise<ReferenceImageRecord[]> {
+  if (!isTursoConfigured() || embedding512.length !== 512) return [];
+  const limit = opts?.limit ?? 6;
+  const minSimilarity = opts?.minSimilarity ?? 58;
+  const hasFilters = Boolean(
+    opts?.yearMin != null || opts?.yearMax != null || (opts?.category && opts.category !== 'desconocido')
+  );
+  const topK = hasFilters ? Math.max(limit * 6, 36) : Math.max(limit * 2, 12);
+  const vecStr = formatVectorJson(embedding512);
+
+  const res = await execTurso([
+    {
+      sql: `SELECT rv.id, rv.source, rv.title, rv.year, rv.commission, rv.artist, rv.motto,
+                   rv.category, rv.section, rv.page_url, rv.thumb_url,
+                   vector_distance_cos(rv.embedding, vector16(?)) AS dist
+            FROM vector_top_k('idx_ref_vec', vector16(?), ?) AS vt
+            JOIN reference_vectors AS rv ON rv.rowid = vt.id`,
+      args: [vecStr, vecStr, topK],
+    },
+  ]);
+
+  const rows = res?.results?.[0]?.response?.result?.rows ?? [];
+  if (rows.length === 0) return [];
+
+  const matches: ReferenceImageRecord[] = [];
+  for (const r of rows) {
+    const val = (idx: number) => (r[idx]?.type === 'null' ? null : (r[idx]?.value ?? null));
+    const id = val(0);
+    const source = (val(1) as ReferenceSource) || 'bdfallas';
+    const title = val(2) ?? '';
+    const year = val(3) !== null ? Number(val(3)) : null;
+    const commission = val(4);
+    const artist = val(5);
+    const motto = val(6);
+    const category = (val(7) as FallaCategory) || 'grande';
+    const section = val(8);
+    const pageUrl = val(9) ?? '';
+    const thumbUrl = val(10) ?? '';
+    const distRaw = val(11);
+    const dist = distRaw !== null ? Number(distRaw) : 1;
+    if (!id || !thumbUrl || !Number.isFinite(dist)) continue;
+
+    if (opts?.yearMin != null && year !== null && year < opts.yearMin) continue;
+    if (opts?.yearMax != null && year !== null && year > opts.yearMax) continue;
+    if (
+      opts?.category &&
+      opts.category !== 'desconocido' &&
+      category !== 'desconocido' &&
+      category !== opts.category
+    ) {
+      continue;
+    }
+
+    const similarity = Math.round(Math.max(0, Math.min(1, 1 - dist)) * 100);
+    if (similarity < minSimilarity) continue;
+
+    matches.push({
+      id,
+      source,
+      title,
+      year,
+      commission,
+      artist,
+      motto,
+      category,
+      section,
+      pageUrl,
+      thumbUrl,
+      lat: null,
+      lng: null,
+      similarity,
+    });
+  }
+
+  matches.sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
+  return matches.slice(0, limit);
+}
+
+let cachedVectorCount: { count: number; fetchedAt: number } | null = null;
+
+export async function getTursoVectorCount(forceRefresh = false): Promise<number> {
+  if (!isTursoConfigured()) return 0;
+  if (!forceRefresh && cachedVectorCount && Date.now() - cachedVectorCount.fetchedAt < 60_000) {
+    return cachedVectorCount.count;
+  }
+  const res = await execTurso([{ sql: `SELECT COUNT(*) AS c FROM reference_vectors` }]);
+  const raw = res?.results?.[0]?.response?.result?.rows?.[0]?.[0]?.value;
+  const count = raw ? Number(raw) : 0;
+  cachedVectorCount = { count: Number.isFinite(count) ? count : 0, fetchedAt: Date.now() };
+  return cachedVectorCount.count;
+}
+
+export async function getExistingTursoVectorIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+  if (!isTursoConfigured()) return ids;
+  const res = await execTurso([{ sql: `SELECT id FROM reference_vectors` }]);
+  const rows = res?.results?.[0]?.response?.result?.rows ?? [];
+  for (const r of rows) {
+    const v = r[0]?.value;
+    if (v) ids.add(v);
+  }
+  return ids;
 }

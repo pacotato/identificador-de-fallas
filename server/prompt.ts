@@ -56,12 +56,14 @@ REGLA DE ORO ANTI-ERROR (MÁXIMA PRIORIDAD):
 
 Metodología de análisis:
 1. Comprueba primero si la foto muestra realmente una falla, un remate o un ninot fallero. Si NO lo es, devuelve "isFalla": false y explica por qué en "nonFallaReason".
-2. Lee cualquier texto visible: cartel de la falla, placa de la comisión, lema, nombres de calles, comercios o inscripciones.
-3. PRIORIZA las evidencias externas adjuntas si existen:
+2. LECTURA FORENSE (OCR): Lee y transcribe en "detectedTexts" CUALQUIER texto legible en la imagen: cartel de la falla, placa o estandarte de la comisión, lema o cartelas en la base, placas de calles (C/ ..., Pl. ...), rótulos de comercios o bancos del fondo, años impresos (ej. 1962, 1984) o inscripciones. Incluso un rótulo parcial de una farmacia, calle o comercio del fondo sirve para cruzar la demarcación exacta.
+3. ENCUADRE DEL MONUMENTO ("monumentBox"): Si es una falla, devuelve las coordenadas normalizadas [ymin, xmin, ymax, xmax] (enteros de 0 a 1000) que rodeen de forma ajustada SOLO el monumento fallero principal, excluyendo cielo vacío, multitudes, coches o edificios laterales (devuelve null si no es una falla).
+4. PRIORIZA las evidencias externas adjuntas si existen:
+   - Coincidencias visuales semánticas (vectores IA independientes del ángulo buscados en nuestro catálogo de 51.000 fotos).
    - Coincidencias de Google Lens y los **extractos leídos directamente de las páginas encontradas** (Cendra Digital, BDFallas, Fallas.com, Actualidad Fallera, Distrito Fallas, Levante-EMV, Las Provincias, Wikimedia Commons, Flickr). Lee con mucha atención los extractos porque suelen contener literalmente el año, el artista y la comisión exactos.
    - Coincidencias visuales en nuestra base de datos local de referencias (Wikimedia Commons / Flickr / Bocetos València).
    - Comisiones oficiales cercanas del Open Data del Ayuntamiento de València (cuando hay GPS EXIF).
-4. Si tras cruzar todo sigues sin tener certeza real, sé totalmente transparente en "summary" explicando qué has visto y por qué no se puede confirmar todavía.
+5. Si tras cruzar todo sigues sin tener certeza real, sé totalmente transparente en "summary" explicando qué has visto y por qué no se puede confirmar todavía.
 
 ${langInstruction}
 
@@ -89,6 +91,10 @@ Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional fuera del J
   "visualClues": [
     "Pista visual concreta observada en la fotografía"
   ],
+  "detectedTexts": [
+    "Texto literal leído en carteles, placas de calle, comercios o base (vacío [] si no hay texto legible)"
+  ],
+  "monumentBox": [120, 180, 920, 840],
   "searchKeywords": [
     "Motivo visual distintivo 1 del monumento (ej. Concorde, osa polar, Quijote, dragón, astronauta, texto visible...)",
     "Motivo visual distintivo 2 (ej. avión supersónico, guitarra, circo...)"
@@ -126,6 +132,7 @@ export function buildUserPrompt(params: {
   detectiveWebMatches?: LensMatch[];
   catalogKeywordHits?: CatalogKeywordHit[];
   referenceMatches?: ReferenceImageRecord[];
+  semanticMatches?: ReferenceImageRecord[];
   partialArchiveMatches?: ArchivedFalla[];
   rejectedCandidates?: RejectedCandidate[];
 }): string {
@@ -211,6 +218,16 @@ export function buildUserPrompt(params: {
     );
     parts.push(
       `\nCoincidencias visuales en nuestra base de datos local de referencias (Wikimedia / Flickr / Bocetos València):\n${lines.join('\n')}`
+    );
+  }
+
+  if (params.semanticMatches && params.semanticMatches.length > 0) {
+    const lines = params.semanticMatches.map(
+      (r) =>
+        `- Similitud semántica ${r.similarity ?? '?'}% [${r.source}]: Año: ${r.year ?? '?'} · Comisión: ${r.commission ?? r.title} · Artista: ${r.artist ?? '?'} · Lema: "${r.motto ?? '?'}" · Modalidad: ${r.category}${r.section ? ` (${r.section})` : ''}`
+    );
+    parts.push(
+      `\nCoincidencias visuales semánticas (búsqueda vectorial IA independiente del ángulo sobre nuestro catálogo). Contrasta cuidadosamente si la foto coincide realmente con alguna antes de confirmarla:\n${lines.join('\n')}`
     );
   }
 
@@ -788,6 +805,31 @@ export function parseIdentificationResponse(params: {
         .slice(0, 6)
     : [];
 
+  const detectedTexts = Array.isArray(obj.detectedTexts)
+    ? Array.from(
+        new Set(
+          obj.detectedTexts
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.replace(/\s+/g, ' ').trim())
+            .filter((item) => item.length >= 2 && item.length <= 80)
+        )
+      ).slice(0, 8)
+    : [];
+
+  let monumentBox: [number, number, number, number] | null = null;
+  if (Array.isArray(obj.monumentBox) && obj.monumentBox.length === 4) {
+    const nums = obj.monumentBox.map((n) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : NaN));
+    if (nums.every((n) => Number.isFinite(n))) {
+      const ymin = Math.max(0, Math.min(1000, nums[0]));
+      const xmin = Math.max(0, Math.min(1000, nums[1]));
+      const ymax = Math.max(0, Math.min(1000, nums[2]));
+      const xmax = Math.max(0, Math.min(1000, nums[3]));
+      if (ymax - ymin >= 50 && xmax - xmin >= 50) {
+        monumentBox = [ymin, xmin, ymax, xmax];
+      }
+    }
+  }
+
   const alternatives: FallaCandidate[] = Array.isArray(obj.alternatives)
     ? obj.alternatives
         .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
@@ -830,6 +872,8 @@ export function parseIdentificationResponse(params: {
     catalogCrossCheck: null,
     visualClues,
     searchKeywords,
+    detectedTexts: detectedTexts.length > 0 ? detectedTexts : undefined,
+    monumentBox,
     summary:
       cleanString(obj.summary) ??
       (isFalla

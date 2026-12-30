@@ -13,11 +13,14 @@ import {
   syncWikipediaHistoricalCatalog,
 } from './catalog-indexer.js';
 import {
+  getTursoVectorCount,
   initTursoAndPullIntoLocalDb,
   isTursoConfigured,
   pushCommunityConfirmationToTurso,
   pushCommunityRejectionToTurso,
   pushGalleryPhotoRejectionToTurso,
+  searchTursoSemanticVectors,
+  upsertTursoReferenceVector,
 } from './cloud-store.js';
 import {
   deleteArchivedFalla,
@@ -32,14 +35,16 @@ import {
   listArchivedFallas,
   listReferenceImages,
   loadSeedSnapshotIfEmptyAsync,
+  parseUserHintFilters,
   recordCommunityConfirmation,
   recordCommunityRejection,
   recordGalleryPhotoRejection,
   saveArchivedFalla,
-  searchCatalogByKeywords,
+  searchCatalogByFilters,
   searchHistoricalFallas,
   searchOfficialCatalog,
   syncValenciaOpenData,
+  type CatalogFilteredHit,
   type CommunityConfirmationRecord,
 } from './db.js';
 import {
@@ -51,6 +56,7 @@ import {
 } from './lens.js';
 import {
   compareTwoFallaPhotosWithGemini,
+  embedImageWithGemini,
   filterGalleryPhotosVisuallyWithGemini,
   identifyWithGemini,
   isCandidateRejected,
@@ -471,14 +477,61 @@ function buildLocalGpsFallbackIdentification(
   };
 }
 
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
+  const semanticVectors = await getTursoVectorCount().catch(() => 0);
   res.json({
     ok: true,
     service: 'identificador-de-fallas',
     cloudPersistence: isTursoConfigured(),
+    semanticVectors,
     community: getCommunityStats(),
   });
 });
+
+/**
+ * Crops the monument tightly using Gemini's normalized [ymin, xmin, ymax, xmax] (0..1000) box
+ * ONLY when there is significant background clutter/sky/crowds (box area 8%..78% of image).
+ */
+async function cropMonumentWithSharp(
+  cleanBase64: string,
+  box: [number, number, number, number]
+): Promise<string | null> {
+  const [ymin, xmin, ymax, xmax] = box;
+  const hFrac = (ymax - ymin) / 1000;
+  const wFrac = (xmax - xmin) / 1000;
+  const areaFrac = hFrac * wFrac;
+  if (!Number.isFinite(areaFrac) || areaFrac < 0.08 || areaFrac > 0.78) {
+    return null;
+  }
+
+  try {
+    const buf = Buffer.from(cleanBase64, 'base64');
+    const rotatedBuf = await sharp(buf).rotate().toBuffer();
+    const meta = await sharp(rotatedBuf).metadata();
+    const width = meta.width ?? 0;
+    const height = meta.height ?? 0;
+    if (width < 120 || height < 120) return null;
+
+    // Add 4% breathing room around the monument so top remate & base edges aren't clipped
+    const pad = 40;
+    const left = Math.max(0, Math.floor(((xmin - pad) / 1000) * width));
+    const top = Math.max(0, Math.floor(((ymin - pad) / 1000) * height));
+    const right = Math.min(width, Math.ceil(((xmax + pad) / 1000) * width));
+    const bottom = Math.min(height, Math.ceil(((ymax + pad) / 1000) * height));
+    const cropW = right - left;
+    const cropH = bottom - top;
+    if (cropW < 80 || cropH < 80) return null;
+
+    const cropped = await sharp(rotatedBuf)
+      .extract({ left, top, width: cropW, height: cropH })
+      .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 84 })
+      .toBuffer();
+    return cropped.toString('base64');
+  } catch {
+    return null;
+  }
+}
 
 // Safe image proxy for side-by-side reference photos (prevents hotlink/Referer blocking)
 app.get('/api/image-proxy', async (req, res) => {
@@ -639,6 +692,34 @@ app.post('/api/confirm-match', async (req, res) => {
 
     // Sync asynchronously to Turso cloud (if configured) so confirmations survive Render restarts!
     void pushCommunityConfirmationToTurso(saved);
+
+    // Also auto-index the confirmed photo's 512-dim semantic vector into Turso DiskANN so future
+    // uploads from different angles/lighting match immediately!
+    if (isTursoConfigured() && saved.status === 'verified') {
+      embedImageWithGemini(userCheckB64, 'image/jpeg', geminiApiKey)
+        .then((vec) => {
+          if (!vec) return;
+          return upsertTursoReferenceVector(
+            {
+              id: `commvec-${saved.id}`,
+              source: 'community',
+              title: [saved.commission, saved.year].filter(Boolean).join(' · '),
+              year: saved.year,
+              commission: saved.commission,
+              artist: saved.artist,
+              motto: saved.motto,
+              category: saved.category,
+              section: saved.section,
+              pageUrl: saved.referencePageUrl ?? saved.referenceImageUrl,
+              thumbUrl: saved.referenceImageUrl,
+            },
+            vec
+          );
+        })
+        .catch(() => {
+          // Non-blocking background semantic indexing
+        });
+    }
 
     res.json({
       saved: true,
@@ -1517,23 +1598,56 @@ app.post('/api/identify', async (req, res) => {
       }
     }
 
-    // Layer 2: Free-Tier SerpApi Google Lens + Deep Page Reader (0 LLM tokens!)
+    // Layer 2a & 2b IN PARALLEL:
+    // - SerpApi Google Lens + Deep Page Reader (0 LLM tokens!)
+    // - Cloud Semantic Vector Search (Gemini Embedding 2 -> Turso DiskANN 512-dim, angle-invariant!)
     const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
-    let lensResult: LensSearchResult = {
-      matches: [],
-      status: 'skipped',
-      rawCount: 0,
-      specialistCount: 0,
-      enrichedPages: 0,
-    };
+    const apiKey = req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim();
+    const cleanBase64 = body.imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    const hintFilters = parseUserHintFilters(body.userHint);
 
-    if (serpApiKey && body.useSerpApiLens !== false) {
-      lensResult = await searchWithSerpApiLens({
-        apiKey: serpApiKey,
-        imageBase64: body.lensImageBase64 || body.imageBase64,
-        mimeType: 'image/jpeg',
-      });
-    }
+    const lensPromise: Promise<LensSearchResult> =
+      serpApiKey && body.useSerpApiLens !== false
+        ? searchWithSerpApiLens({
+            apiKey: serpApiKey,
+            imageBase64: body.lensImageBase64 || cleanBase64,
+            mimeType: 'image/jpeg',
+          })
+        : Promise.resolve({
+            matches: [],
+            status: 'skipped',
+            rawCount: 0,
+            specialistCount: 0,
+            enrichedPages: 0,
+          });
+
+    const semanticPromise: Promise<{ used: boolean; matches: ReferenceImageRecord[] }> =
+      apiKey && isTursoConfigured()
+        ? embedImageWithGemini(body.lensImageBase64 || cleanBase64, mimeType, apiKey)
+            .then(async (vec) => {
+              if (!vec) return { used: false, matches: [] };
+              const hits = await searchTursoSemanticVectors(vec, {
+                limit: 6,
+                yearMin: hintFilters.yearMin,
+                yearMax: hintFilters.yearMax,
+                category: hintFilters.category,
+                minSimilarity: 60,
+              });
+              return { used: true, matches: hits };
+            })
+            .catch(() => ({ used: false, matches: [] }))
+        : Promise.resolve({ used: false, matches: [] });
+
+    const [lensResult, semanticInit] = await Promise.all([lensPromise, semanticPromise]);
+
+    let semanticMatches: ReferenceImageRecord[] = semanticInit.matches.filter(
+      (m) =>
+        !isCandidateRejected(
+          { year: m.year, commission: m.commission ?? m.title, motto: m.motto, referenceImageUrl: m.thumbUrl },
+          rejectedCandidates
+        )
+    );
+    let semanticSearchUsed = semanticInit.used;
 
     const diagnosticsBase: Omit<AnalysisDiagnostics, 'geminiSearchUsed'> = {
       lensStatus: lensResult.status,
@@ -1541,14 +1655,15 @@ app.post('/api/identify', async (req, res) => {
       lensSpecialistCount: lensResult.specialistCount,
       lensEnrichedPages: lensResult.enrichedPages,
       lensError: lensResult.errorMessage,
+      semanticSearchUsed,
+      semanticMatchesCount: semanticMatches.length,
+      hintFilterUsed: hintFilters.hasStructuredFilter,
       localImagesChecked,
       gpsNearbyCount: nearbyCommissions.length,
       historicalChecked: dbStats.historicalCount > 0,
     };
 
     // Layer 3: Google Gemini Free Tier (receives only 1 photo + concise evidence text!)
-    const apiKey = req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim();
-
     if (!apiKey) {
       const localDiag: AnalysisDiagnostics = {
         ...diagnosticsBase,
@@ -1596,7 +1711,6 @@ app.post('/api/identify', async (req, res) => {
         : process.env.GEMINI_MODEL?.trim() || GEMINI_MODELS[0];
 
     const useSearchGrounding = body.useSearchGrounding !== false;
-    const cleanBase64 = body.imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
 
     let result = await identifyWithGemini({
       apiKey,
@@ -1610,16 +1724,18 @@ app.post('/api/identify', async (req, res) => {
       nearbyCommissions,
       lensMatches: lensResult.matches,
       referenceMatches,
+      semanticMatches,
       partialArchiveMatches,
       rejectedCandidates,
       diagnosticsBase,
     });
 
     let allWebMatches: LensMatch[] = [...lensResult.matches];
+    let catalogPhotoCandidates: CatalogFilteredHit[] = [];
 
     // Stage 2 Automatic Fallas Detective Pass:
-    // If Pass 1 didn't achieve confirmed high certainty (or user rejected prior matches),
-    // search our SQLite Historical/Official DB AND Fallas web portals using visual motifs!
+    // Combines Forensic OCR (detectedTexts), hard user-hint filters (decades/year/category/barrio)
+    // across all 51,000+ records, Smart Monument Auto-Cropping (stripping crowds/sky), and web search!
     const allConfirmed =
       !hasRejections &&
       result.confidence === 'alta' &&
@@ -1628,61 +1744,157 @@ app.post('/api/identify', async (req, res) => {
       result.fieldCertainty.commission === 'confirmado';
 
     if (result.isFalla && !allConfirmed) {
-      const hintYearMatch = body.userHint?.match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/);
-      const hintYear = hintYearMatch ? Number(hintYearMatch[1]) : null;
+      const ocrTexts = result.detectedTexts ?? [];
+      const ocrYearMatch = ocrTexts.join(' ').match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/);
+      const ocrYear = ocrYearMatch ? Number(ocrYearMatch[1]) : null;
+
       const keywords = [
-        ...(body.userHint ? [body.userHint] : []),
+        ...ocrTexts,
+        ...hintFilters.cleanTokens,
         ...(result.searchKeywords ?? []),
         ...(result.motto ? [result.motto] : []),
       ].filter((k) => k.trim().length >= 3);
 
-      if (keywords.length > 0) {
-        const catalogKeywordHits = searchCatalogByKeywords(keywords, 8).filter(
-          (h) => !isCandidateRejected({ year: h.year, commission: h.commission, motto: h.motto }, rejectedCandidates)
+      const effectiveYearMin = hintFilters.yearMin ?? (ocrYear ? ocrYear : null);
+      const effectiveYearMax = hintFilters.yearMax ?? (ocrYear ? ocrYear : null);
+      const effectiveCategory =
+        hintFilters.category ?? (result.category !== 'desconocido' ? result.category : null);
+
+      let catalogKeywordHits: CatalogFilteredHit[] = [];
+      if (keywords.length > 0 || effectiveYearMin !== null) {
+        catalogKeywordHits = searchCatalogByFilters({
+          keywords,
+          yearMin: effectiveYearMin,
+          yearMax: effectiveYearMax,
+          category: effectiveCategory,
+          limit: 10,
+        }).filter(
+          (h) =>
+            !isCandidateRejected(
+              { year: h.year, commission: h.commission, motto: h.motto, referenceImageUrl: h.thumbUrl },
+              rejectedCandidates
+            )
         );
-        const detectiveWebMatches =
-          serpApiKey && body.useSerpApiLens !== false && (lensResult.rawCount < 2 || hasRejections)
-            ? await searchFallasWebWithSerpApi({
-                apiKey: serpApiKey,
-                keywords,
-                category: result.category,
-                yearHint: body.exifHints?.year ?? hintYear ?? result.year,
-              })
-            : [];
+        catalogPhotoCandidates = catalogKeywordHits.filter((h) => Boolean(h.thumbUrl));
+      }
 
-        allWebMatches = [...allWebMatches, ...detectiveWebMatches];
+      // Smart Auto-Crop when the monument occupies a small/cluttered portion of the frame
+      let autoCropUsed = false;
+      let croppedLensMatches: LensMatch[] = [];
+      if (
+        result.monumentBox &&
+        (lensResult.rawCount < 2 || hasRejections || semanticMatches.length === 0)
+      ) {
+        const croppedB64 = await cropMonumentWithSharp(cleanBase64, result.monumentBox);
+        if (croppedB64) {
+          autoCropUsed = true;
+          const [cropLens, cropSem] = await Promise.all([
+            serpApiKey && body.useSerpApiLens !== false && (lensResult.rawCount < 2 || hasRejections)
+              ? searchWithSerpApiLens({
+                  apiKey: serpApiKey,
+                  imageBase64: croppedB64,
+                  mimeType: 'image/jpeg',
+                })
+              : Promise.resolve(null),
+            isTursoConfigured()
+              ? embedImageWithGemini(croppedB64, 'image/jpeg', apiKey)
+                  .then((vec) =>
+                    vec
+                      ? searchTursoSemanticVectors(vec, {
+                          limit: 6,
+                          yearMin: effectiveYearMin,
+                          yearMax: effectiveYearMax,
+                          category: effectiveCategory,
+                          minSimilarity: 58,
+                        })
+                      : []
+                  )
+                  .catch(() => [])
+              : Promise.resolve([]),
+          ]);
 
-        if (catalogKeywordHits.length > 0 || detectiveWebMatches.length > 0) {
-          const updatedDiagBase = {
-            ...diagnosticsBase,
-            detectivePassUsed: true,
-            detectiveCatalogHits: catalogKeywordHits.length,
-            detectiveWebHits: detectiveWebMatches.length,
-          };
-
-          try {
-            result = await identifyWithGemini({
-              apiKey,
-              model,
-              imageBase64: cleanBase64,
-              mimeType,
-              language,
-              useSearchGrounding,
-              userHint:
-                typeof body.userHint === 'string' ? body.userHint.slice(0, 400) : undefined,
-              exifHints: body.exifHints,
-              nearbyCommissions,
-              lensMatches: lensResult.matches,
-              detectiveWebMatches,
-              catalogKeywordHits,
-              referenceMatches,
-              partialArchiveMatches,
-              rejectedCandidates,
-              diagnosticsBase: updatedDiagBase,
-            });
-          } catch {
-            // Keep Pass 1 result if Pass 2 hits a transient rate limit
+          if (cropLens && cropLens.matches.length > 0) {
+            croppedLensMatches = cropLens.matches;
           }
+          if (cropSem.length > 0) {
+            semanticSearchUsed = true;
+            const seenSem = new Set(semanticMatches.map((m) => m.id));
+            for (const m of cropSem) {
+              if (
+                seenSem.has(m.id) ||
+                isCandidateRejected(
+                  { year: m.year, commission: m.commission ?? m.title, motto: m.motto, referenceImageUrl: m.thumbUrl },
+                  rejectedCandidates
+                )
+              ) {
+                continue;
+              }
+              seenSem.add(m.id);
+              semanticMatches.push(m);
+            }
+            semanticMatches.sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
+            semanticMatches = semanticMatches.slice(0, 6);
+          }
+        }
+      }
+
+      const detectiveWebMatches =
+        serpApiKey &&
+        body.useSerpApiLens !== false &&
+        keywords.length > 0 &&
+        (lensResult.rawCount < 2 || hasRejections) &&
+        croppedLensMatches.length === 0
+          ? await searchFallasWebWithSerpApi({
+              apiKey: serpApiKey,
+              keywords,
+              category: effectiveCategory ?? result.category,
+              yearHint: body.exifHints?.year ?? hintFilters.exactYear ?? ocrYear ?? result.year,
+            })
+          : [];
+
+      const combinedPass2Web = [...croppedLensMatches, ...detectiveWebMatches];
+      allWebMatches = [...allWebMatches, ...combinedPass2Web];
+
+      if (
+        catalogKeywordHits.length > 0 ||
+        combinedPass2Web.length > 0 ||
+        autoCropUsed
+      ) {
+        const updatedDiagBase: Omit<AnalysisDiagnostics, 'geminiSearchUsed'> = {
+          ...diagnosticsBase,
+          detectivePassUsed: true,
+          detectiveCatalogHits: catalogKeywordHits.length,
+          detectiveWebHits: combinedPass2Web.length,
+          semanticSearchUsed,
+          semanticMatchesCount: semanticMatches.length,
+          autoCropUsed,
+          ocrTextsCount: ocrTexts.length,
+          hintFilterUsed: hintFilters.hasStructuredFilter,
+        };
+
+        try {
+          result = await identifyWithGemini({
+            apiKey,
+            model,
+            imageBase64: cleanBase64,
+            mimeType,
+            language,
+            useSearchGrounding,
+            userHint:
+              typeof body.userHint === 'string' ? body.userHint.slice(0, 400) : undefined,
+            exifHints: body.exifHints,
+            nearbyCommissions,
+            lensMatches: lensResult.matches,
+            detectiveWebMatches: combinedPass2Web,
+            catalogKeywordHits,
+            referenceMatches,
+            semanticMatches,
+            partialArchiveMatches,
+            rejectedCandidates,
+            diagnosticsBase: updatedDiagBase,
+          });
+        } catch {
+          // Keep Pass 1 result if Pass 2 hits a transient rate limit
         }
       }
     }
@@ -1700,6 +1912,8 @@ app.post('/api/identify', async (req, res) => {
         model: result.modelUsed || model,
         language,
         allLensMatches: allWebMatches,
+        semanticMatches,
+        catalogPhotoCandidates,
         rejectedCandidates,
       });
     }

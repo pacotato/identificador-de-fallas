@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import {
   buildSystemPrompt,
   buildUserPrompt,
@@ -5,7 +6,11 @@ import {
   parseIdentificationResponse,
   type CatalogKeywordHit,
 } from './prompt.js';
-import { crossCheckAllCatalogs, findReferenceGalleryByMetadata } from './db.js';
+import {
+  crossCheckAllCatalogs,
+  findReferenceGalleryByMetadata,
+  type CatalogFilteredHit,
+} from './db.js';
 import {
   fetchFullArticleText,
   fetchReferenceImageAsBase64,
@@ -147,6 +152,7 @@ interface IdentifyParams {
   detectiveWebMatches?: LensMatch[];
   catalogKeywordHits?: CatalogKeywordHit[];
   referenceMatches?: ReferenceImageRecord[];
+  semanticMatches?: ReferenceImageRecord[];
   partialArchiveMatches?: ArchivedFalla[];
   rejectedCandidates?: RejectedCandidate[];
   diagnosticsBase: Omit<AnalysisDiagnostics, 'geminiSearchUsed'>;
@@ -224,6 +230,7 @@ async function callGeminiOnce(
     detectiveWebMatches: params.detectiveWebMatches,
     catalogKeywordHits: params.catalogKeywordHits,
     referenceMatches: params.referenceMatches,
+    semanticMatches: params.semanticMatches,
     partialArchiveMatches: params.partialArchiveMatches,
     rejectedCandidates: params.rejectedCandidates,
   });
@@ -445,6 +452,71 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
     502,
     'GEMINI_ERROR'
   );
+}
+
+/**
+ * Generates a 512-dimensional L2-normalized multimodal image embedding using Gemini Embedding 2
+ * (100% free tier on Google AI Studio). Used for angle-invariant semantic vector search in Turso.
+ */
+export async function embedImageWithGemini(
+  imageBase64: string,
+  mimeType: string,
+  apiKey: string
+): Promise<number[] | null> {
+  if (!apiKey || !imageBase64) return null;
+
+  let cleanB64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+  let finalMime = mimeType || 'image/jpeg';
+
+  // Resize to a crisp 384px JPEG so embedding latency & bandwidth stay tiny
+  try {
+    const shrunk = await sharp(Buffer.from(cleanB64, 'base64'))
+      .rotate()
+      .resize(384, 384, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 80 })
+      .toBuffer();
+    cleanB64 = shrunk.toString('base64');
+    finalMime = 'image/jpeg';
+  } catch {
+    // Keep original bytes if sharp cannot decode
+  }
+
+  const models = ['gemini-embedding-2', 'gemini-embedding-2-preview'];
+  for (const modelName of models) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:embedContent?key=${encodeURIComponent(
+        apiKey
+      )}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: `models/${modelName}`,
+          content: {
+            parts: [{ inlineData: { mimeType: finalMime, data: cleanB64 } }],
+          },
+          outputDimensionality: 512,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.status === 404) continue;
+      if (!res.ok) return null;
+
+      const data = (await res.json()) as { embedding?: { values?: number[] } };
+      const values = data.embedding?.values;
+      if (!Array.isArray(values) || values.length !== 512) return null;
+
+      // L2 normalize for exact cosine similarity
+      let normSq = 0;
+      for (const v of values) normSq += v * v;
+      const norm = Math.sqrt(normSq);
+      if (!Number.isFinite(norm) || norm === 0) return null;
+      return values.map((v) => v / norm);
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 const TARGET_LANGUAGE_NAMES: Record<Language, string> = {
@@ -1120,6 +1192,8 @@ export async function verifyAndAttachVisualCandidates(params: {
   model: string;
   language: Language;
   allLensMatches: LensMatch[];
+  semanticMatches?: ReferenceImageRecord[];
+  catalogPhotoCandidates?: CatalogFilteredHit[];
   rejectedCandidates?: RejectedCandidate[];
 }): Promise<FallaIdentification> {
   const { result } = params;
@@ -1245,8 +1319,88 @@ export async function verifyAndAttachVisualCandidates(params: {
     });
   }
 
+  // 4) Top cloud semantic vector matches (angle-invariant Turso DiskANN hits!)
+  for (const sm of (params.semanticMatches ?? []).slice(0, 3)) {
+    if (drafts.length >= 7) break;
+    if (!sm.thumbUrl) continue;
+    if (
+      isCandidateRejected(
+        {
+          year: sm.year,
+          commission: sm.commission ?? sm.title,
+          motto: sm.motto,
+          referenceImageUrl: sm.thumbUrl,
+        },
+        params.rejectedCandidates
+      )
+    ) {
+      continue;
+    }
+    pushDraft({
+      id: `cand-sem-${drafts.length}`,
+      isPrimary: false,
+      belongsToPrimary: false,
+      year: sm.year,
+      artist: sm.artist,
+      commission: sm.commission ?? sm.title,
+      motto: sm.motto,
+      category: sm.category,
+      section: sm.section,
+      summary: result.summary,
+      visualClues: result.visualClues,
+      fieldCertainty: {
+        year: sm.year ? 'probable' : 'desconocido',
+        artist: sm.artist ? 'probable' : 'desconocido',
+        commission: sm.commission ? 'probable' : 'desconocido',
+      },
+      presetImageUrl: sm.thumbUrl,
+      presetPageUrl: sm.pageUrl,
+      presetSourceLabel: `Catálogo (${sm.source})`,
+    });
+  }
+
+  // 5) Top filtered SQLite catalog hits that already have a real photo thumbnail
+  for (const ch of (params.catalogPhotoCandidates ?? []).slice(0, 3)) {
+    if (drafts.length >= 8) break;
+    if (!ch.thumbUrl) continue;
+    if (
+      isCandidateRejected(
+        {
+          year: ch.year,
+          commission: ch.commission,
+          motto: ch.motto,
+          referenceImageUrl: ch.thumbUrl,
+        },
+        params.rejectedCandidates
+      )
+    ) {
+      continue;
+    }
+    pushDraft({
+      id: `cand-cat-${drafts.length}`,
+      isPrimary: false,
+      belongsToPrimary: false,
+      year: ch.year,
+      artist: ch.artist,
+      commission: ch.commission,
+      motto: ch.motto,
+      category: ch.category,
+      section: ch.section,
+      summary: result.summary,
+      visualClues: result.visualClues,
+      fieldCertainty: {
+        year: ch.year ? 'probable' : 'desconocido',
+        artist: ch.artist ? 'probable' : 'desconocido',
+        commission: ch.commission ? 'probable' : 'desconocido',
+      },
+      presetImageUrl: ch.thumbUrl,
+      presetPageUrl: ch.url,
+      presetSourceLabel: ch.source,
+    });
+  }
+
   const evaluated = await Promise.all(
-    drafts.slice(0, 5).map(async (draft) => {
+    drafts.slice(0, 7).map(async (draft) => {
       const refPhoto = draft.presetImageUrl
         ? {
             imageUrl: draft.presetImageUrl,
