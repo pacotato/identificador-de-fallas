@@ -1802,7 +1802,11 @@ export function findReferenceGalleryByMetadata(
                   ? 'Cendra Digital'
                   : r.source === 'distritofallas'
                     ? 'Distrito Fallas'
-                    : 'Open Data València',
+                    : r.source === 'fallascom'
+                      ? 'Junta Central Fallera'
+                      : r.source === 'hablemosdefallas'
+                        ? 'Hablemos de Fallas'
+                        : 'Open Data València',
       });
     }
   }

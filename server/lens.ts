@@ -651,7 +651,7 @@ export async function findReferenceImageForFalla(params: {
       wmUrl.searchParams.set('gsrlimit', '4');
       wmUrl.searchParams.set('prop', 'imageinfo');
       wmUrl.searchParams.set('iiprop', 'url|mime');
-      wmUrl.searchParams.set('iiurlwidth', '640');
+      wmUrl.searchParams.set('iiurlwidth', '500');
       wmUrl.searchParams.set('format', 'json');
 
       const wmRes = await fetch(wmUrl.toString(), {
@@ -1000,7 +1000,7 @@ export async function findGalleryPhotosForFalla(params: {
     }
   }
 
-  // 2) Local SQLite catalog (Wikimedia, Flickr, Open Data València) — instant & 0 API
+  // 2) Local SQLite catalog (BDFallas, Wikimedia, Cendra, Distrito Fallas, JCF, Open Data) — instant & 0 API
   const localHits = findReferenceGalleryByMetadata(
     {
       commission: params.commission,
@@ -1011,6 +1011,47 @@ export async function findGalleryPhotosForFalla(params: {
   );
   for (const hit of localHits) {
     addPhoto(hit);
+  }
+
+  // 2b) Multi-angle BDFallas gallery extractor: each BDFallas monument page has 3–8 real angles of THAT exact monument!
+  const bdfPageUrl =
+    (params.seedPageUrl?.includes('bdfallas.com/falla/') ? params.seedPageUrl : null) ??
+    localHits.find((h) => h.pageUrl?.includes('bdfallas.com/falla/'))?.pageUrl ??
+    null;
+  if (bdfPageUrl && photos.length < maxPhotos) {
+    const idMatch = bdfPageUrl.match(/\/(\d+)\/?$/);
+    if (idMatch?.[1]) {
+      const monId = idMatch[1];
+      try {
+        const bdfRes = await fetch(bdfPageUrl, {
+          headers: { 'User-Agent': PAGE_FETCH_UA, Accept: 'text/html' },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (bdfRes.ok) {
+          const bdfHtml = await bdfRes.text();
+          const fotoRe = new RegExp(
+            `(?:https?:\\/\\/www\\.bdfallas\\.com)?\\/static\\/public\\/fotos\\/${monId}-\\d+-\\d+-med\\.webp`,
+            'gi'
+          );
+          const foundMed = Array.from(new Set(bdfHtml.match(fotoRe) ?? []));
+          for (const relOrAbs of foundMed.slice(0, 6)) {
+            const medUrl = relOrAbs.startsWith('http')
+              ? relOrAbs
+              : `https://www.bdfallas.com${relOrAbs}`;
+            const fullUrl = medUrl.replace(/-med\.webp$/i, '-gr.webp');
+            addPhoto({
+              imageUrl: medUrl,
+              fullImageUrl: fullUrl,
+              pageUrl: bdfPageUrl,
+              title: [params.commission, params.year].filter(Boolean).join(' · ') || 'BDFallas',
+              sourceLabel: 'BDFallas',
+            });
+          }
+        }
+      } catch {
+        // Non-blocking multi-angle enrichment
+      }
+    }
   }
 
   const yearStr = params.year ? String(params.year) : null;
@@ -1030,7 +1071,7 @@ export async function findGalleryPhotosForFalla(params: {
       wmUrl.searchParams.set('gsrlimit', '8');
       wmUrl.searchParams.set('prop', 'imageinfo');
       wmUrl.searchParams.set('iiprop', 'url|mime');
-      wmUrl.searchParams.set('iiurlwidth', '640');
+      wmUrl.searchParams.set('iiurlwidth', '500');
       wmUrl.searchParams.set('format', 'json');
 
       const wmRes = await fetch(wmUrl.toString(), {

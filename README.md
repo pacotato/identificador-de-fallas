@@ -7,13 +7,14 @@ Aplicación web full-stack (React + Vite + Express + TypeScript + SQLite nativo 
 ## Arquitectura de reconocimiento gratuito
 
 1. **Banco visual y catálogos pre-indexados en SQLite (`seed/identificador-de-fallas-seed.json.gz`) — 0 tokens**
-   - **38.010 imágenes indexadas** (**24.991 Fallas Grandes** + **13.019 Fallas Infantiles**) con firmas visuales (`dHash` + descriptor espacial RGB):
-     - **21.202** fichas completas y fotografías reales de **BDFallas** (100% del archivo: 10.920 Grandes + 10.282 Infantiles, con artista, lema y sección).
-     - **7.491** fotografías reales de **Wikimedia Commons** (100% de categorías, *Falles infantils* y búsqueda profunda).
-     - **5.733** fotografías y bocetos de **Cendra Digital** (4.348 Grandes + 1.385 Infantiles).
+   - **41.257 imágenes indexadas** (**27.780 Fallas Grandes** + **13.477 Fallas Infantiles**) con firmas visuales (`dHash` + descriptor espacial RGB):
+     - **21.202** fichas completas y fotografías reales de **BDFallas** (100% del archivo: 10.920 Grandes + 10.282 Infantiles, con artista, lema, sección y extracción automática de galerías multi-ángulo).
+     - **10.468** fotografías reales de **Wikimedia Commons** (100% de categorías, *Falles infantils*, 1.204 carpetas `Falla *`, años históricos 1944–2026 y búsqueda profunda).
+     - **5.742** fotografías y bocetos de **Cendra Digital** (4.357 Grandes + 1.385 Infantiles).
      - **2.301** fotografías de monumentos de **Distrito Fallas**.
      - **690** bocetos oficiales del **Geoportal Open Data del Ayuntamiento de València** (345 Grandes + 345 Infantiles con coordenadas GPS).
      - **593** fotografías públicas de **Flickr / Openverse**.
+     - **261** monumentos y bocetos de València de **Hablemos de Fallas**.
    - **4.113 fichas documentales históricas (1887–2026)**: Open Data València (2017–2026), Ninot Indultat (1934–2026) y Wikipedia (Falla del Ayuntamiento y Sección Especial).
    - Búsqueda bilingüe automática **Castellano ↔ Valencià** de calles y comisiones.
 2. **Confirmación visual lado a lado + Aprendizaje comunitario anti-troleo en Turso**

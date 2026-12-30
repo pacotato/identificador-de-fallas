@@ -298,7 +298,11 @@ function buildReferenceCatalogIdentification(
             ? 'BDFallas'
             : match.source === 'distritofallas'
               ? 'Distrito Fallas'
-              : 'Wikimedia Commons';
+              : match.source === 'fallascom'
+                ? 'Junta Central Fallera'
+                : match.source === 'hablemosdefallas'
+                  ? 'Hablemos de Fallas'
+                  : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -344,7 +348,11 @@ function buildReferenceCatalogIdentification(
                 ? 'BDFallas'
                 : m.source === 'distritofallas'
                   ? 'Distrito Fallas'
-                  : 'Wikimedia Commons',
+                  : m.source === 'fallascom'
+                    ? 'Junta Central Fallera'
+                    : m.source === 'hablemosdefallas'
+                      ? 'Hablemos de Fallas'
+                      : 'Wikimedia Commons',
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
@@ -870,7 +878,9 @@ app.get('/api/database/references', (req, res) => {
     rawSource === 'valencia_boceto' ||
     rawSource === 'cendra' ||
     rawSource === 'bdfallas' ||
-    rawSource === 'distritofallas'
+    rawSource === 'distritofallas' ||
+    rawSource === 'fallascom' ||
+    rawSource === 'hablemosdefallas'
       ? rawSource
       : undefined;
   const records = listReferenceImages(q, limit, source).map((rec) => ({

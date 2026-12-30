@@ -9,7 +9,9 @@ export type ReferenceSource =
   | 'flickr'
   | 'cendra'
   | 'bdfallas'
-  | 'distritofallas';
+  | 'distritofallas'
+  | 'fallascom'
+  | 'hablemosdefallas';
 
 export type MatchSource =
   | 'local_archive'

@@ -4,8 +4,10 @@ import {
   indexBDFallas,
   indexCendraDigitalFallas,
   indexDistritoFallas,
+  indexFallasComJcf,
   indexFlickrFallas,
   indexFlickrWithApiKey,
+  indexHablemosDeFallas,
   indexOpenverseFlickrFallas,
   indexWikimediaCommonsDeepSearch,
   indexWikimediaCommonsFallas,
@@ -75,6 +77,20 @@ async function main() {
     console.log(`Indexing BDFallas structured monuments & photos (up to +${bdfLimit})...`);
     const bdf = await indexBDFallas(bdfLimit);
     console.log(`BDFallas done: +${bdf.added} added (${bdf.processed} processed)`);
+  }
+
+  const jcfLimit = Number(process.env.JCF_LIMIT ?? 0);
+  if (jcfLimit > 0) {
+    console.log(`Indexing Junta Central Fallera fallas.com (up to +${jcfLimit})...`);
+    const jcf = await indexFallasComJcf(jcfLimit);
+    console.log(`JCF fallas.com done: +${jcf.added} added (${jcf.processed} processed)`);
+  }
+
+  const hdfLimit = Number(process.env.HDF_LIMIT ?? 0);
+  if (hdfLimit > 0) {
+    console.log(`Indexing Hablemos de Fallas (up to +${hdfLimit})...`);
+    const hdf = await indexHablemosDeFallas(hdfLimit);
+    console.log(`Hablemos de Fallas done: +${hdf.added} added (${hdf.processed} processed)`);
   }
 
   const flickrKey = process.env.FLICKR_API_KEY?.trim();
