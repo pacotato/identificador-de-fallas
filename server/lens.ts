@@ -735,7 +735,9 @@ export async function searchFallasWebWithSerpApi(params: {
   isHistoricalOrArchive?: boolean;
   archiveSourceHint?: string | null;
 }): Promise<LensMatch[]> {
-  const queries = buildDetectiveWebQueries(params);
+  const allQueries = buildDetectiveWebQueries(params);
+  const maxQueries = Math.max(1, Number(process.env.SERPAPI_MAX_DETECTIVE_QUERIES ?? '1'));
+  const queries = allQueries.slice(0, maxQueries);
   if (queries.length === 0) return [];
 
   try {
@@ -915,8 +917,12 @@ export async function findReferenceImageForFalla(params: {
     }
   }
 
-  // 4) SerpApi Google Images fallback (finds exact photo of the proposed falla on Cendra/BDFallas/press)
-  if (params.serpApiKey && (params.commission || params.motto)) {
+  // 4) SerpApi Google Images fallback (disabled by default to protect the 250/mo free quota)
+  if (
+    process.env.SERPAPI_ALLOW_EXTRA_CALLS === 'true' &&
+    params.serpApiKey &&
+    (params.commission || params.motto)
+  ) {
     const imgQuery = [
       'falla',
       params.commission?.replace(/\(.*?\)/g, '').trim(),
@@ -1337,8 +1343,13 @@ export async function findGalleryPhotosForFalla(params: {
     }
   }
 
-  // 4) SerpApi Google Images fallback — searches both real photos & boceto if needed
-  if (photos.length < 5 && params.serpApiKey && (cleanCommission || params.motto)) {
+  // 4) SerpApi Google Images fallback (disabled by default to protect the 250/mo free quota)
+  if (
+    process.env.SERPAPI_ALLOW_EXTRA_CALLS === 'true' &&
+    photos.length === 0 &&
+    params.serpApiKey &&
+    (cleanCommission || params.motto)
+  ) {
     const imgQuery = ['falla', cleanCommission, yearStr, params.motto, 'valencia']
       .filter(Boolean)
       .join(' ');

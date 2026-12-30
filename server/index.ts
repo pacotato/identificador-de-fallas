@@ -1790,6 +1790,14 @@ app.post('/api/identify', async (req, res) => {
     // candidate (>=78% cosine) is visually confirmed side-by-side by Gemini as same_monument,
     // we return immediately and save the monthly SerpApi Google Lens quota (250/mo)!
     const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
+    const allowExtraSerpApi = process.env.SERPAPI_ALLOW_EXTRA_CALLS === 'true';
+    const serpApiMaxCalls = Math.max(
+      0,
+      Number.isFinite(Number(process.env.SERPAPI_MAX_CALLS_PER_IDENTIFY))
+        ? Number(process.env.SERPAPI_MAX_CALLS_PER_IDENTIFY)
+        : 1
+    );
+    let serpApiCallsUsed = 0;
     const apiKey = req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim();
     const cleanBase64 = body.imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
     const hintFilters = parseUserHintFilters(body.userHint);
@@ -1829,20 +1837,23 @@ app.post('/api/identify', async (req, res) => {
             .catch(() => ({ used: false, matches: [] }))
         : Promise.resolve({ used: false, matches: [] });
 
-    const runLensSearch = (): Promise<LensSearchResult> =>
-      serpApiKey && body.useSerpApiLens !== false
-        ? searchWithSerpApiLens({
-            apiKey: serpApiKey,
-            imageBase64: body.lensImageBase64 || cleanBase64,
-            mimeType: 'image/jpeg',
-          })
-        : Promise.resolve({
-            matches: [],
-            status: 'skipped',
-            rawCount: 0,
-            specialistCount: 0,
-            enrichedPages: 0,
-          });
+    const runLensSearch = (): Promise<LensSearchResult> => {
+      if (!serpApiKey || body.useSerpApiLens === false || serpApiCallsUsed >= serpApiMaxCalls) {
+        return Promise.resolve({
+          matches: [],
+          status: 'skipped',
+          rawCount: 0,
+          specialistCount: 0,
+          enrichedPages: 0,
+        });
+      }
+      serpApiCallsUsed++;
+      return searchWithSerpApiLens({
+        apiKey: serpApiKey,
+        imageBase64: body.lensImageBase64 || cleanBase64,
+        mimeType: 'image/jpeg',
+      });
+    };
 
     let semanticInit: { used: boolean; matches: ReferenceImageRecord[] };
     let lensResult: LensSearchResult;
@@ -2158,9 +2169,16 @@ app.post('/api/identify', async (req, res) => {
             )
             .catch(() => []);
 
+          const canCropLens =
+            Boolean(serpApiKey) &&
+            body.useSerpApiLens !== false &&
+            shouldRetryLensWithCrop &&
+            serpApiCallsUsed < serpApiMaxCalls;
+          if (canCropLens) serpApiCallsUsed++;
+
           const [cropLocal, cropLens, cropSem] = await Promise.all([
             croppedLocalPromise,
-            serpApiKey && body.useSerpApiLens !== false && shouldRetryLensWithCrop
+            canCropLens && serpApiKey
               ? searchWithSerpApiLens({
                   apiKey: serpApiKey,
                   imageBase64: croppedB64,
@@ -2219,12 +2237,17 @@ app.post('/api/identify', async (req, res) => {
       const cropFoundStrongHit =
         croppedLensMatches.some((m) => m.isExactMatch || m.isSpecialistSource);
 
-      const detectiveWebMatches =
-        serpApiKey &&
+      const canDetectiveWeb =
+        Boolean(serpApiKey) &&
         body.useSerpApiLens !== false &&
+        serpApiCallsUsed < serpApiMaxCalls &&
         (keywords.length > 0 || archiveSourceHint !== null) &&
         ((isHistoricalOrArchive && !cropFoundStrongHit) ||
-          (shouldRetryLensWithCrop && croppedLensMatches.length === 0))
+          (shouldRetryLensWithCrop && croppedLensMatches.length === 0));
+      if (canDetectiveWeb) serpApiCallsUsed++;
+
+      const detectiveWebMatches =
+        canDetectiveWeb && serpApiKey
           ? await searchFallasWebWithSerpApi({
               apiKey: serpApiKey,
               keywords,
@@ -2236,14 +2259,16 @@ app.post('/api/identify', async (req, res) => {
           : [];
 
       // If the 1st photo (and its crop) got no strong Lens hit AND a 2nd photo was provided,
-      // run Google Lens on the 2nd photo as a smart fallback (e.g., clearer angle or plaque!).
+      // run Google Lens on the 2nd photo only when per-request SerpApi budget allows.
       if (
         secondaryImageBase64 &&
         serpApiKey &&
         body.useSerpApiLens !== false &&
+        serpApiCallsUsed < serpApiMaxCalls &&
         !hasStrongLensHit &&
         !cropFoundStrongHit
       ) {
+        serpApiCallsUsed++;
         try {
           const secLens = await searchWithSerpApiLens({
             apiKey: serpApiKey,
@@ -2374,7 +2399,7 @@ app.post('/api/identify', async (req, res) => {
         userImageBase64: cleanBase64,
         userMimeType: mimeType,
         apiKey,
-        serpApiKey,
+        serpApiKey: allowExtraSerpApi ? serpApiKey : undefined,
         model: result.modelUsed || model,
         language,
         allLensMatches: allWebMatches,
