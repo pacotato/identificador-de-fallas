@@ -14,16 +14,10 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import type { Language, OfficialFallaRecord, PreparedImage } from '../types';
+import type { Language, PreparedImage } from '../types';
 import type { Translations } from '../i18n';
 import { getExampleLabel, type ExampleFalla } from '../data/examples';
 import { cropPreparedImage, rotatePreparedImage } from '../utils/image';
-
-export interface ManualLocation {
-  commission: string;
-  lat: number;
-  lng: number;
-}
 
 interface CropRect {
   x: number;
@@ -40,8 +34,6 @@ interface UploadZoneProps {
   onSecondaryFileSelected: (file: File) => void;
   onClearSecondaryImage: () => void;
   onUpdateImage: (next: PreparedImage) => void;
-  manualLocation: ManualLocation | null;
-  onManualLocationChange: (loc: ManualLocation | null) => void;
   hasResult: boolean;
   isExample: boolean;
   isHistoryView: boolean;
@@ -66,8 +58,6 @@ export function UploadZone({
   onSecondaryFileSelected,
   onClearSecondaryImage,
   onUpdateImage,
-  manualLocation,
-  onManualLocationChange,
   hasResult,
   isExample,
   isHistoryView,
@@ -96,52 +86,10 @@ export function UploadZone({
   const [cropRect, setCropRect] = useState<CropRect | null>(null);
   const [transforming, setTransforming] = useState(false);
 
-  // Manual location autocomplete state
-  const [locQuery, setLocQuery] = useState('');
-  const [locResults, setLocResults] = useState<ManualLocation[]>([]);
-  const [locOpen, setLocOpen] = useState(false);
-
   useEffect(() => {
     setCropMode(false);
     setCropRect(null);
   }, [image?.previewUrl]);
-
-  useEffect(() => {
-    const q = locQuery.trim();
-    if (q.length < 2 || manualLocation) {
-      setLocResults([]);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await fetch(
-          `/api/database/catalog?q=${encodeURIComponent(q)}&limit=12&lang=${encodeURIComponent(language)}`,
-          { signal: controller.signal }
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as { records?: OfficialFallaRecord[] };
-        const seen = new Set<string>();
-        const opts: ManualLocation[] = [];
-        for (const r of data.records ?? []) {
-          if (typeof r.lat !== 'number' || typeof r.lng !== 'number') continue;
-          const k = r.commission.toLowerCase();
-          if (seen.has(k)) continue;
-          seen.add(k);
-          opts.push({ commission: r.commission, lat: r.lat, lng: r.lng });
-          if (opts.length >= 6) break;
-        }
-        setLocResults(opts);
-        setLocOpen(opts.length > 0);
-      } catch {
-        // Ignore abort/network errors
-      }
-    }, 220);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [locQuery, language, manualLocation]);
 
   const handleRotate = async () => {
     if (!image || transforming || isAnalyzing) return;
@@ -461,63 +409,8 @@ export function UploadZone({
           )}
 
           {!isExample && !isHistoryView && (
-            <div className="upload-extras-grid">
-              <div className="manual-loc-field">
-                <label htmlFor="manual-loc-input">
-                  <MapPin size={12} /> {t.manualLocationLabel}
-                </label>
-                {manualLocation ? (
-                  <div className="manual-loc-pill">
-                    <span>{manualLocation.commission}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onManualLocationChange(null);
-                        setLocQuery('');
-                      }}
-                      aria-label={t.manualLocationClear}
-                      disabled={isAnalyzing}
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="manual-loc-input-wrap">
-                    <input
-                      id="manual-loc-input"
-                      type="text"
-                      value={locQuery}
-                      onChange={(e) => setLocQuery(e.target.value)}
-                      onFocus={() => locResults.length > 0 && setLocOpen(true)}
-                      onBlur={() => window.setTimeout(() => setLocOpen(false), 180)}
-                      placeholder={t.manualLocationPlaceholder}
-                      disabled={isAnalyzing}
-                    />
-                    {locOpen && locResults.length > 0 && (
-                      <ul className="manual-loc-dropdown" role="listbox">
-                        {locResults.map((opt) => (
-                          <li key={opt.commission}>
-                            <button
-                              type="button"
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => {
-                                onManualLocationChange(opt);
-                                setLocQuery(opt.commission);
-                                setLocOpen(false);
-                              }}
-                            >
-                              <MapPin size={12} /> {opt.commission}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-              </div>
-
+            <div className="upload-extras-row">
               <div className="secondary-photo-field">
-                <span className="secondary-photo-label">{t.secondPhotoLabel}</span>
                 {secondaryImage ? (
                   <div className="secondary-photo-chip">
                     <img src={secondaryImage.thumbDataUrl} alt={secondaryImage.fileName} />
@@ -537,6 +430,7 @@ export function UploadZone({
                     className="img-tool-btn secondary-add-btn"
                     onClick={() => secondaryInputRef.current?.click()}
                     disabled={isAnalyzing}
+                    title={t.secondPhotoLabel}
                   >
                     <ImagePlus size={14} />
                     {t.secondPhotoAdd}

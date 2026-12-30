@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { Header } from './components/Header';
-import { UploadZone, type ManualLocation } from './components/UploadZone';
-import { ResultCard } from './components/ResultCard';
+import { UploadZone } from './components/UploadZone';
+import { ResultCard, type ManualLocation } from './components/ResultCard';
 import { HistoryPanel } from './components/HistoryPanel';
 import { DatabaseDrawer } from './components/DatabaseDrawer';
 import { AboutBadge } from './components/AboutBadge';
@@ -737,8 +737,6 @@ export function App() {
                   setResult(null);
                   setRejectedCandidates([]);
                 }}
-                manualLocation={manualLocation}
-                onManualLocationChange={setManualLocation}
                 hasResult={Boolean(result)}
                 isExample={Boolean(activeExample)}
                 isHistoryView={viewingHistory}
@@ -771,6 +769,7 @@ export function App() {
             >
               <ResultCard
                 t={t}
+                language={language}
                 result={result}
                 image={image}
                 isExample={Boolean(activeExample)}
@@ -779,6 +778,8 @@ export function App() {
                 galleryLoading={galleryLoading}
                 userHint={userHint}
                 onUserHintChange={setUserHint}
+                manualLocation={manualLocation}
+                onManualLocationChange={setManualLocation}
                 onNewAnalysis={handleClearImage}
                 onForceAiReanalyze={() => void runAnalyze(true, rejectedCandidates)}
                 onConfirmCandidate={handleConfirmCandidate}

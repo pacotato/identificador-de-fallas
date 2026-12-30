@@ -528,18 +528,22 @@ select {
 }
 
 .preview-frame {
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: #141820;
-  border: 1px solid var(--border);
+  align-self: center;
+  display: flex;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
+  background: transparent;
+  border: none;
 }
 
 .preview-img {
-  width: 100%;
-  max-height: 400px;
-  object-fit: contain;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 420px;
   display: block;
-  margin: 0 auto;
+  margin: 0;
 }
 
 /* Quiet EXIF row */
@@ -2432,9 +2436,13 @@ select {
 /* --- Day-1 UX Upgrades: Manual Crop/Rotate, Location Picker & 2nd Photo --- */
 .preview-crop-surface {
   position: relative;
-  display: inline-flex;
-  justify-content: center;
+  display: inline-block;
   max-width: 100%;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: transparent;
+  line-height: 0;
   touch-action: none;
   user-select: none;
 }
@@ -2503,20 +2511,29 @@ select {
   gap: 6px;
 }
 
-.upload-extras-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+.upload-extras-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   width: 100%;
-  margin-top: 8px;
 }
 
-.manual-loc-field,
-.secondary-photo-field {
+.manual-loc-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  width: 100%;
   min-width: 0;
+  margin-top: 8px;
+  text-align: left;
+}
+
+.secondary-photo-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
 }
 
 .manual-loc-field label,
@@ -2622,10 +2639,4 @@ select {
   justify-content: center;
   border-radius: 9px;
   min-height: 34px;
-}
-
-@media (max-width: 640px) {
-  .upload-extras-grid {
-    grid-template-columns: 1fr;
-  }
 }

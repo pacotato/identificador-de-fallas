@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Flag,
   Loader2,
+  MapPin,
   Maximize2,
   RefreshCw,
   RotateCcw,
@@ -22,14 +23,23 @@ import {
 import type {
   FallaIdentification,
   GalleryPhoto,
+  Language,
+  OfficialFallaRecord,
   PreparedImage,
   RejectedCandidate,
   VisualCandidate,
 } from '../types';
 import type { Translations } from '../i18n';
 
+export interface ManualLocation {
+  commission: string;
+  lat: number;
+  lng: number;
+}
+
 interface ResultCardProps {
   t: Translations;
+  language: Language;
   result: FallaIdentification;
   image: PreparedImage | null;
   isExample?: boolean;
@@ -38,6 +48,8 @@ interface ResultCardProps {
   galleryLoading?: boolean;
   userHint?: string;
   onUserHintChange?: (value: string) => void;
+  manualLocation?: ManualLocation | null;
+  onManualLocationChange?: (loc: ManualLocation | null) => void;
   onNewAnalysis: () => void;
   onForceAiReanalyze?: () => void;
   onConfirmCandidate?: (candidate: VisualCandidate) => void;
@@ -138,8 +150,124 @@ function HintQuickChips({ t, userHint, disabled, onChange }: HintQuickChipsProps
   );
 }
 
+interface ManualLocationPickerProps {
+  t: Translations;
+  language: Language;
+  inputId: string;
+  manualLocation: ManualLocation | null;
+  disabled?: boolean;
+  onChange: (loc: ManualLocation | null) => void;
+}
+
+function ManualLocationPicker({
+  t,
+  language,
+  inputId,
+  manualLocation,
+  disabled,
+  onChange,
+}: ManualLocationPickerProps) {
+  const [locQuery, setLocQuery] = useState('');
+  const [locResults, setLocResults] = useState<ManualLocation[]>([]);
+  const [locOpen, setLocOpen] = useState(false);
+
+  useEffect(() => {
+    const q = locQuery.trim();
+    if (q.length < 2 || manualLocation) {
+      setLocResults([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/database/catalog?q=${encodeURIComponent(q)}&limit=12&lang=${encodeURIComponent(language)}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { records?: OfficialFallaRecord[] };
+        const seen = new Set<string>();
+        const opts: ManualLocation[] = [];
+        for (const r of data.records ?? []) {
+          if (typeof r.lat !== 'number' || typeof r.lng !== 'number') continue;
+          const k = r.commission.toLowerCase();
+          if (seen.has(k)) continue;
+          seen.add(k);
+          opts.push({ commission: r.commission, lat: r.lat, lng: r.lng });
+          if (opts.length >= 6) break;
+        }
+        setLocResults(opts);
+        setLocOpen(opts.length > 0);
+      } catch {
+        // Ignore abort/network errors
+      }
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [locQuery, language, manualLocation]);
+
+  return (
+    <div className="manual-loc-field">
+      <label htmlFor={inputId}>
+        <MapPin size={12} /> {t.manualLocationLabel}
+      </label>
+      {manualLocation ? (
+        <div className="manual-loc-pill">
+          <span>{manualLocation.commission}</span>
+          <button
+            type="button"
+            onClick={() => {
+              onChange(null);
+              setLocQuery('');
+            }}
+            aria-label={t.manualLocationClear}
+            disabled={disabled}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ) : (
+        <div className="manual-loc-input-wrap">
+          <input
+            id={inputId}
+            type="text"
+            value={locQuery}
+            onChange={(e) => setLocQuery(e.target.value)}
+            onFocus={() => locResults.length > 0 && setLocOpen(true)}
+            onBlur={() => window.setTimeout(() => setLocOpen(false), 180)}
+            placeholder={t.manualLocationPlaceholder}
+            disabled={disabled}
+          />
+          {locOpen && locResults.length > 0 && (
+            <ul className="manual-loc-dropdown" role="listbox">
+              {locResults.map((opt) => (
+                <li key={opt.commission}>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      onChange(opt);
+                      setLocQuery(opt.commission);
+                      setLocOpen(false);
+                    }}
+                  >
+                    <MapPin size={12} /> {opt.commission}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ResultCard({
   t,
+  language,
   result,
   image,
   isExample,
@@ -148,6 +276,8 @@ export function ResultCard({
   galleryLoading,
   userHint = '',
   onUserHintChange,
+  manualLocation = null,
+  onManualLocationChange,
   onNewAnalysis,
   onForceAiReanalyze,
   onConfirmCandidate,
@@ -422,6 +552,16 @@ export function ResultCard({
               disabled={isAnalyzing}
               maxLength={300}
             />
+            {onManualLocationChange && (
+              <ManualLocationPicker
+                t={t}
+                language={language}
+                inputId="verify-manual-loc"
+                manualLocation={manualLocation}
+                disabled={isAnalyzing}
+                onChange={onManualLocationChange}
+              />
+            )}
           </div>
         )}
         <div className="verify-actions-inline">
@@ -485,6 +625,16 @@ export function ResultCard({
               disabled={isAnalyzing}
               maxLength={300}
             />
+            {onManualLocationChange && (
+              <ManualLocationPicker
+                t={t}
+                language={language}
+                inputId="nomatch-manual-loc"
+                manualLocation={manualLocation}
+                disabled={isAnalyzing}
+                onChange={onManualLocationChange}
+              />
+            )}
           </div>
         )}
         <div className="verify-actions-inline">
@@ -762,6 +912,16 @@ export function ResultCard({
               <span>{isAnalyzing ? t.analyzingButton : t.hintNudgeAction}</span>
             </button>
           </div>
+          {onManualLocationChange && (
+            <ManualLocationPicker
+              t={t}
+              language={language}
+              inputId="nudge-manual-loc"
+              manualLocation={manualLocation}
+              disabled={isAnalyzing}
+              onChange={onManualLocationChange}
+            />
+          )}
         </div>
       )}
 
