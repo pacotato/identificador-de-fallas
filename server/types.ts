@@ -23,6 +23,7 @@ export type ReferenceSource =
   | 'josesoriano'
   | 'europeana'
   | 'loratpenat'
+  | 'bayarri'
   | 'community';
 
 export type MatchSource =

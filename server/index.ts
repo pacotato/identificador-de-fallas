@@ -331,7 +331,9 @@ function buildReferenceCatalogIdentification(
                                       ? 'Europeana'
                                       : match.source === 'loratpenat'
                                         ? 'Falla Lo Rat Penat'
-                                        : 'Wikimedia Commons';
+                                        : match.source === 'bayarri'
+                                          ? 'Álbumes Fotos Fallas Bayarri'
+                                          : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -403,7 +405,9 @@ function buildReferenceCatalogIdentification(
                                           ? 'Europeana'
                                           : m.source === 'loratpenat'
                                             ? 'Falla Lo Rat Penat'
-                                            : 'Wikimedia Commons',
+                                            : m.source === 'bayarri'
+                                              ? 'Álbumes Fotos Fallas Bayarri'
+                                              : 'Wikimedia Commons',
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
@@ -1120,7 +1124,8 @@ app.get('/api/database/references', (req, res) => {
     rawSource === 'gremioartistas' ||
     rawSource === 'josesoriano' ||
     rawSource === 'europeana' ||
-    rawSource === 'loratpenat'
+    rawSource === 'loratpenat' ||
+    rawSource === 'bayarri'
       ? rawSource
       : undefined;
   const records = listReferenceImages(q, limit, source).map((rec) => ({

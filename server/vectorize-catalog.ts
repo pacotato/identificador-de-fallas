@@ -40,27 +40,46 @@ interface CandidateRow {
  */
 export function selectPriorityCandidates(existingIds: Set<string>, limit: number): TursoVectorRecord[] {
   const db = getDb();
+  const mode = process.env.VECTOR_MODE || 'balanced'; // 'balanced' | 'historical' | 'modern'
+  const orderSql =
+    mode === 'historical'
+      ? `CASE
+           WHEN year IS NOT NULL AND year < 2000 AND source != 'valencia_boceto' AND (
+             lower(COALESCE(commission, '') || ' ' || title) LIKE '%ayuntamiento%'
+             OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%ajuntament%'
+             OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%municipal%'
+             OR lower(COALESCE(section, '') || ' ' || title) LIKE '%especial%'
+           ) THEN 1
+           WHEN year IS NOT NULL AND year BETWEEN 1920 AND 1999 AND source != 'valencia_boceto' THEN 2
+           WHEN year IS NOT NULL AND year < 1920 AND source != 'valencia_boceto' THEN 3
+           WHEN source IN ('josesoriano', 'europeana', 'loratpenat') THEN 4
+           ELSE 5
+         END ASC,
+         CASE WHEN source = 'bdfallas' THEN 0 WHEN source = 'josesoriano' THEN 1 WHEN source = 'cendra' THEN 2 WHEN source = 'wikimedia' THEN 3 ELSE 4 END ASC,
+         COALESCE(year, 9999) ASC`
+      : `CASE
+           WHEN lower(COALESCE(commission, '') || ' ' || title) LIKE '%ayuntamiento%'
+             OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%ajuntament%'
+             OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%municipal%' THEN 1
+           WHEN year IS NOT NULL AND year < 2000 AND source != 'valencia_boceto' THEN 2
+           WHEN lower(COALESCE(section, '') || ' ' || title) LIKE '%especial%'
+             OR source = 'fallasdeespecial' THEN 3
+           WHEN lower(COALESCE(section, '')) LIKE '1%'
+             OR lower(title) LIKE '%ninot indultat%' THEN 4
+           WHEN source != 'valencia_boceto' AND year >= 2020 AND artist IS NOT NULL THEN 5
+           WHEN source != 'valencia_boceto' AND year >= 2000 AND commission IS NOT NULL THEN 6
+           WHEN source != 'valencia_boceto' THEN 7
+           ELSE 8
+         END ASC,
+         CASE WHEN source = 'bdfallas' THEN 0 WHEN source = 'josesoriano' THEN 1 WHEN source = 'wikimedia' THEN 2 WHEN source = 'cendra' THEN 3 ELSE 4 END ASC,
+         COALESCE(year, 0) DESC`;
+
   const rows = db
     .prepare(
       `SELECT id, source, title, year, commission, artist, motto, category, section, page_url, thumb_url
        FROM reference_images
        WHERE thumb_url IS NOT NULL AND thumb_url != ''
-       ORDER BY
-         CASE
-           WHEN lower(COALESCE(commission, '') || ' ' || title) LIKE '%ayuntamiento%'
-             OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%ajuntament%'
-             OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%municipal%' THEN 1
-           WHEN lower(COALESCE(section, '') || ' ' || title) LIKE '%especial%'
-             OR source = 'fallasdeespecial' THEN 2
-           WHEN lower(COALESCE(section, '')) LIKE '1%'
-             OR lower(title) LIKE '%ninot indultat%' THEN 3
-           WHEN source != 'valencia_boceto' AND year >= 2020 AND artist IS NOT NULL THEN 4
-           WHEN source != 'valencia_boceto' AND year >= 2000 AND commission IS NOT NULL THEN 5
-           WHEN source != 'valencia_boceto' THEN 6
-           ELSE 7
-         END ASC,
-         CASE WHEN source = 'bdfallas' THEN 0 WHEN source = 'wikimedia' THEN 1 WHEN source = 'cendra' THEN 2 ELSE 3 END ASC,
-         COALESCE(year, 0) DESC`
+       ORDER BY ${orderSql}`
     )
     .all() as unknown as CandidateRow[];
 
