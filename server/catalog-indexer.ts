@@ -4973,3 +4973,143 @@ export async function indexFallaLoRatPenat(maxNewImages = 300): Promise<{
     progress.running = false;
   }
 }
+
+/**
+ * Indexes up to `maxExtraAngles` real alternate-angle photographs for the most-photographed
+ * 2000–2027 BDFallas monuments (Plaza del Ayuntamiento / Municipal, Sección Especial, and 1ªA).
+ * Greatly boosts real-world Day-1 recall when users shoot from a side/rear angle!
+ */
+export async function indexBDFallasIconicMultiAngle(maxExtraAngles = 4): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const db = getDb();
+  const existingIds = getExistingReferenceIds('bdfallas');
+  const existingThumbs = new Set(
+    (
+      db
+        .prepare("SELECT thumb_url FROM reference_images WHERE source = 'bdfallas'")
+        .all() as Array<{ thumb_url: string }>
+    ).map((r) => r.thumb_url)
+  );
+
+  const pages = db
+    .prepare(
+      `SELECT id, title, year, commission, artist, motto, category, section, page_url, thumb_url
+       FROM reference_images
+       WHERE source = 'bdfallas'
+         AND year IS NOT NULL AND year >= 2000
+         AND id NOT LIKE '%-g%'
+         AND page_url LIKE 'https://www.bdfallas.com/falla/%'
+         AND (
+           section IN ('ESPECIAL', '1ªA', '1ª A', 'PRIMERA A')
+           OR lower(COALESCE(section, '')) LIKE '%especial%'
+           OR lower(COALESCE(commission, '')) LIKE '%ayuntamiento%'
+           OR lower(COALESCE(commission, '')) LIKE '%municipal%'
+         )
+       ORDER BY year DESC`
+    )
+    .all() as Array<{
+    id: string;
+    title: string;
+    year: number;
+    commission: string | null;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    page_url: string;
+    thumb_url: string;
+  }>;
+
+  progress = {
+    running: true,
+    source: 'bdfallas',
+    processed: 0,
+    total: pages.length,
+    added: 0,
+    lastMessage: `Indexando ángulos extra en ${pages.length} fallas icónicas de BDFallas (2000–2027)…`,
+  };
+
+  try {
+    await runWithConcurrency(
+      pages,
+      6,
+      async (row) => {
+        progress.processed += 1;
+        const idMatch = row.id.match(/^bdf-(\d+)$/);
+        if (!idMatch) return;
+        const numId = idMatch[1];
+
+        try {
+          const res = await fetch(row.page_url, {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!res.ok) return;
+          const html = await res.text();
+
+          const photoRe = new RegExp(
+            `(?:https?:\\/\\/www\\.bdfallas\\.com)?\\/static\\/public\\/fotos\\/${numId}-\\d+-\\d+-med\\.webp`,
+            'gi'
+          );
+          const foundRel = Array.from(new Set(html.match(photoRe) ?? [])).map((u) =>
+            u.startsWith('http') ? u : `https://www.bdfallas.com${u}`
+          );
+
+          let addedForPage = 0;
+          let galIdx = 1;
+          for (const imgUrl of foundRel) {
+            if (addedForPage >= maxExtraAngles) break;
+            if (imgUrl === row.thumb_url || existingThumbs.has(imgUrl)) continue;
+            while (existingIds.has(`${row.id}-g${galIdx}`)) galIdx++;
+            const newId = `${row.id}-g${galIdx}`;
+            galIdx++;
+
+            const buf = await fetchImageBuffer(imgUrl);
+            if (!buf) continue;
+            try {
+              const sig = await computeVisualSignatureFromBuffer(buf);
+              existingIds.add(newId);
+              existingThumbs.add(imgUrl);
+              upsertReferenceImage({
+                id: newId,
+                source: 'bdfallas',
+                title: `${row.title} (foto ${galIdx})`,
+                year: row.year,
+                commission: row.commission,
+                artist: row.artist,
+                motto: row.motto,
+                category: row.category,
+                section: row.section,
+                pageUrl: row.page_url,
+                thumbUrl: imgUrl,
+                lat: null,
+                lng: null,
+                visualSignature: sig,
+              });
+              addedForPage += 1;
+              progress.added += 1;
+            } catch {
+              // skip corrupt frame
+            }
+          }
+        } catch {
+          // ignore slow/broken page
+        }
+      },
+      60
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Galerías icónicas BDFallas indexadas: +${progress.added} ángulos reales (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}

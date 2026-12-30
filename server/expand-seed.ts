@@ -3,6 +3,7 @@ import { exportSeedSnapshot, getDatabaseStats, loadSeedSnapshotIfEmpty } from '.
 import {
   indexBDFallas,
   indexBDFallasHistoricalGalleries,
+  indexBDFallasIconicMultiAngle,
   indexCendraDigitalByYears,
   indexCendraDigitalFallas,
   indexDistritoFallas,
@@ -167,6 +168,13 @@ async function main() {
     console.log(`Indexing BDFallas pre-${maxYr + 1} multi-angle galleries...`);
     const bg = await indexBDFallasHistoricalGalleries(maxYr);
     console.log(`BDFallas historical galleries done: +${bg.added} added (${bg.processed} pages scanned)`);
+  }
+
+  if (process.env.BDF_ICONIC_GAL === '1') {
+    const maxExtra = Math.max(1, Math.min(8, Number(process.env.BDF_ICONIC_MAX_EXTRA) || 4));
+    console.log(`Indexing BDFallas 2000–2027 Municipal + Especial + 1ªA multi-angle galleries (up to +${maxExtra}/page)...`);
+    const bi = await indexBDFallasIconicMultiAngle(maxExtra);
+    console.log(`BDFallas iconic galleries done: +${bi.added} added (${bi.processed} pages scanned)`);
   }
 
   const jsiLimit = Number(process.env.JOSE_SORIANO_LIMIT ?? 0);

@@ -190,7 +190,7 @@ export function removeGeologicalNoiseRows(db?: DatabaseSync): number {
   const res = target
     .prepare(
       `DELETE FROM reference_images
-       WHERE source = 'wikimedia'
+       WHERE (source = 'wikimedia'
          AND (
            lower(title) LIKE '%sierra del camorro%'
            OR lower(title) LIKE '%nootka fault%'
@@ -201,7 +201,20 @@ export function removeGeologicalNoiseRows(db?: DatabaseSync): number {
            OR lower(title) LIKE '%anticlinal%'
            OR lower(title) LIKE '%cabalgamiento%'
            OR lower(title) LIKE '%casal falla%'
-         )`
+         ))
+       OR (source = 'donfalleret'
+         AND year IS NULL
+         AND (
+           lower(title) LIKE '%recepcion a la virgen%'
+           OR lower(title) LIKE '%gala %aniversario%'
+           OR lower(title) LIKE '%presentacion libro%'
+           OR lower(title) LIKE '%proclamacion %'
+           OR lower(title) LIKE '%momentos de la actuacion%'
+           OR lower(title) LIKE '%semana cultural%'
+           OR lower(title) LIKE '%al frente de una falla%'
+           OR lower(title) LIKE '%exposicion 150 aniversario%'
+           OR lower(title) LIKE '%exposicion 50 aniversario%'
+         ))`
     )
     .run();
   return Number(res.changes ?? 0);
