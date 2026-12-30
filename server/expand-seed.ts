@@ -2,10 +2,12 @@ import 'dotenv/config';
 import { exportSeedSnapshot, getDatabaseStats, loadSeedSnapshotIfEmpty } from './db.js';
 import {
   indexBDFallas,
+  indexBDFallasHistoricalGalleries,
   indexCendraDigitalByYears,
   indexCendraDigitalFallas,
   indexDistritoFallas,
   indexDonFalleret,
+  indexEuropeanaHistoricalFallas,
   indexFallasComJcf,
   indexFallasDeEspecialAndGremio,
   indexFallasVlc,
@@ -13,7 +15,9 @@ import {
   indexFlickrFallas,
   indexFlickrWithApiKey,
   indexFotosFallas,
+  indexFotosFallasHistorical,
   indexHablemosDeFallas,
+  indexJoseSorianoIzquierdo,
   indexOpenverseFlickrFallas,
   indexTotFalles,
   indexViveLasFallas,
@@ -155,6 +159,34 @@ async function main() {
     console.log(`Indexing Federación Especial & Gremio Artistas (up to +${espLimit})...`);
     const esp = await indexFallasDeEspecialAndGremio(espLimit);
     console.log(`Federación Especial & Gremio done: +${esp.added} added (${esp.processed} processed)`);
+  }
+
+  if (process.env.BDF_HIST_GAL === '1') {
+    const maxYr = Number(process.env.BDF_HIST_MAX_YEAR) || 1999;
+    console.log(`Indexing BDFallas pre-${maxYr + 1} multi-angle galleries...`);
+    const bg = await indexBDFallasHistoricalGalleries(maxYr);
+    console.log(`BDFallas historical galleries done: +${bg.added} added (${bg.processed} pages scanned)`);
+  }
+
+  const jsiLimit = Number(process.env.JOSE_SORIANO_LIMIT ?? 0);
+  if (jsiLimit > 0) {
+    console.log(`Indexing Archivo José Soriano Izquierdo 1923–1999 (up to +${jsiLimit})...`);
+    const jsi = await indexJoseSorianoIzquierdo(jsiLimit);
+    console.log(`José Soriano Izquierdo done: +${jsi.added} added (${jsi.processed} processed)`);
+  }
+
+  const ffHistLimit = Number(process.env.FF_HIST_LIMIT ?? 0);
+  if (ffHistLimit > 0) {
+    console.log(`Indexing FotosFallas Museo Fallero & 1999 (up to +${ffHistLimit})...`);
+    const ffh = await indexFotosFallasHistorical(ffHistLimit);
+    console.log(`FotosFallas historical done: +${ffh.added} added (${ffh.processed} processed)`);
+  }
+
+  const eurLimit = Number(process.env.EUROPEANA_LIMIT ?? 0);
+  if (eurLimit > 0) {
+    console.log(`Indexing Europeana historical Fallas (up to +${eurLimit})...`);
+    const eur = await indexEuropeanaHistoricalFallas(eurLimit);
+    console.log(`Europeana done: +${eur.added} added (${eur.processed} processed)`);
   }
 
   const flickrKey = process.env.FLICKR_API_KEY?.trim();

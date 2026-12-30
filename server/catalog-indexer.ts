@@ -4220,3 +4220,617 @@ export async function indexFallasDeEspecialAndGremio(maxNewImages = 500): Promis
     progress.running = false;
   }
 }
+
+/**
+ * Indexes ALL extra multi-angle historical photographs inside existing pre-2000 BDFallas
+ * monument pages (1933–1999). Previously only the single LD+JSON cover photo was saved per
+ * page, leaving behind 2–8+ authentic alternate angles & details per historical monument!
+ */
+export async function indexBDFallasHistoricalGalleries(maxYear = 1999): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const db = getDb();
+  const existingIds = getExistingReferenceIds('bdfallas');
+  const existingThumbs = new Set(
+    (
+      db
+        .prepare("SELECT thumb_url FROM reference_images WHERE source = 'bdfallas'")
+        .all() as Array<{ thumb_url: string }>
+    ).map((r) => r.thumb_url)
+  );
+
+  const pages = db
+    .prepare(
+      `SELECT id, title, year, commission, artist, motto, category, section, page_url, thumb_url
+       FROM reference_images
+       WHERE source = 'bdfallas'
+         AND year IS NOT NULL AND year <= ?
+         AND id NOT LIKE '%-g%'
+         AND page_url LIKE 'https://www.bdfallas.com/falla/%'
+       ORDER BY year ASC`
+    )
+    .all(maxYear) as Array<{
+    id: string;
+    title: string;
+    year: number;
+    commission: string | null;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    page_url: string;
+    thumb_url: string;
+  }>;
+
+  progress = {
+    running: true,
+    source: 'bdfallas',
+    processed: 0,
+    total: pages.length,
+    added: 0,
+    lastMessage: `Buscando galerías históricas multi-ángulo en ${pages.length} fichas de BDFallas (≤ ${maxYear})…`,
+  };
+
+  try {
+    await runWithConcurrency(
+      pages,
+      5,
+      async (row) => {
+        progress.processed += 1;
+        const idMatch = row.id.match(/^bdf-(\d+)$/);
+        if (!idMatch) return;
+        const numId = idMatch[1];
+
+        try {
+          const res = await fetch(row.page_url, {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!res.ok) return;
+          const html = await res.text();
+
+          const photoRe = new RegExp(
+            `(?:https?:\\/\\/www\\.bdfallas\\.com)?\\/static\\/public\\/fotos\\/${numId}-\\d+-\\d+-med\\.webp`,
+            'gi'
+          );
+          const foundRel = Array.from(new Set(html.match(photoRe) ?? [])).map((u) =>
+            u.startsWith('http') ? u : `https://www.bdfallas.com${u}`
+          );
+
+          let galIdx = 1;
+          for (const imgUrl of foundRel) {
+            if (imgUrl === row.thumb_url || existingThumbs.has(imgUrl)) continue;
+            while (existingIds.has(`${row.id}-g${galIdx}`)) galIdx++;
+            const newId = `${row.id}-g${galIdx}`;
+            galIdx++;
+
+            const buf = await fetchImageBuffer(imgUrl);
+            if (!buf) continue;
+            try {
+              const sig = await computeVisualSignatureFromBuffer(buf);
+              existingIds.add(newId);
+              existingThumbs.add(imgUrl);
+              upsertReferenceImage({
+                id: newId,
+                source: 'bdfallas',
+                title: `${row.title} (foto ${galIdx})`,
+                year: row.year,
+                commission: row.commission,
+                artist: row.artist,
+                motto: row.motto,
+                category: row.category,
+                section: row.section,
+                pageUrl: row.page_url,
+                thumbUrl: imgUrl,
+                lat: null,
+                lng: null,
+                visualSignature: sig,
+              });
+              progress.added += 1;
+            } catch {
+              // skip corrupt frame
+            }
+          }
+        } catch {
+          // ignore slow/broken page
+        }
+      },
+      60
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Galerías históricas BDFallas indexadas: +${progress.added} fotos reales (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+/**
+ * Indexes the historical Fallas archive of José Soriano Izquierdo (1923–1999):
+ * ~410 structured WordPress entries containing authentic Arxiu Junta Central Fallera
+ * (AJCF) photographs and original sketches across 60 historical years!
+ */
+export async function indexJoseSorianoIzquierdo(maxNewImages = 2000): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('josesoriano');
+  const clampedLimit = Math.max(20, Math.min(4000, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'josesoriano',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Descargando categorías y fichas históricas de Archivo Soriano Izquierdo (1923–1999)…',
+  };
+
+  try {
+    // 1) Fetch WP categories so we know exact year & infantil flags per post
+    const catById = new Map<number, string>();
+    for (let page = 1; page <= 5; page++) {
+      const r = await fetch(
+        `https://www.josesorianoizquierdo.es/wp-json/wp/v2/categories?per_page=100&page=${page}`,
+        { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(12000) }
+      );
+      if (!r.ok) break;
+      const arr = (await r.json()) as Array<{ id: number; name: string }>;
+      if (!Array.isArray(arr) || arr.length === 0) break;
+      for (const c of arr) catById.set(c.id, decodeHtmlEntities(c.name).trim());
+      if (arr.length < 100) break;
+    }
+
+    interface JsiCandidate {
+      id: string;
+      title: string;
+      year: number | null;
+      commission: string | null;
+      artist: string | null;
+      motto: string | null;
+      category: FallaCategory;
+      section: string | null;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: JsiCandidate[] = [];
+    const seenImgs = new Set<string>();
+
+    for (let page = 1; page <= 12 && candidates.length < clampedLimit; page++) {
+      const r = await fetch(
+        `https://www.josesorianoizquierdo.es/wp-json/wp/v2/posts?per_page=50&page=${page}&_embed=1`,
+        { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(15000) }
+      );
+      if (!r.ok) break;
+      const posts = (await r.json()) as Array<{
+        id: number;
+        link: string;
+        title?: { rendered?: string };
+        content?: { rendered?: string };
+        categories?: number[];
+        _embedded?: { 'wp:featuredmedia'?: Array<{ source_url?: string }> };
+      }>;
+      if (!Array.isArray(posts) || posts.length === 0) break;
+
+      for (const post of posts) {
+        const rawTitle = decodeHtmlEntities(post.title?.rendered ?? '').trim();
+        if (!rawTitle) continue;
+        const catNames = (post.categories ?? []).map((id) => catById.get(id) ?? '').filter(Boolean);
+        const yearFromCat = catNames.map((n) => n.match(/^(19\d\d|20[0-2]\d)$/)?.[1]).find(Boolean);
+        const year = yearFromCat
+          ? Number(yearFromCat)
+          : extractYearFromText(rawTitle);
+
+        const isInfantil =
+          catNames.some((n) => /infantil/i.test(n)) || /\binfantil\b/i.test(rawTitle);
+        const category: FallaCategory = isInfantil ? 'infantil' : 'grande';
+
+        const html = post.content?.rendered ?? '';
+        const plain = decodeHtmlEntities(html.replace(/<[^>]+>/g, '\n')).replace(/\r/g, '');
+
+        const artistMatch = plain.match(/Artista\s*:\s*([^\n|]{2,90})/i);
+        const mottoMatch = plain.match(/Lema\s*:\s*([^\n|]{2,140})/i);
+        const sectionMatch = plain.match(/Secci[oó]\s*:\s*([^\n|]{2,80})/i);
+
+        const trimInlineMeta = (val: string | null | undefined): string | null => {
+          if (!val) return null;
+          const cleaned = val
+            .split(/\s+(?:Artista|Lema|Secci[oó]|Premis?|Cost(?:\s+de\s+la\s+falla)?|Publicat|Esb[oòó]s|V[ií]deo|Video|Font|Foto|Arxiu|AJCF)\b\s*:?/i)[0]
+            .replace(/\s+/g, ' ')
+            .replace(/[:\-–—.,;\s]+$/g, '')
+            .trim();
+          return cleaned.length >= 2 ? cleaned.slice(0, 120) : null;
+        };
+
+        const artist = trimInlineMeta(artistMatch?.[1]);
+        const titleMottoMatch = rawTitle.match(/[«"“]([^»"”]{2,100})[»"”]/);
+        const motto = trimInlineMeta(mottoMatch?.[1]) || trimInlineMeta(titleMottoMatch?.[1]);
+        const section = trimInlineMeta(sectionMatch?.[1]);
+
+        const cleanCommission = rawTitle
+          .replace(/^(19\d\d|20[0-2]\d)\s*[-–—]?\s*/, '')
+          .replace(/[«"“][^»"”]+[»"”]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const commission = cleanCommission.length >= 3 ? cleanCommission : null;
+
+        // Gather all full-size content images + featured image (strip WP -200x250 resized variants)
+        const rawImgs: string[] = [];
+        const featured = post._embedded?.['wp:featuredmedia']?.[0]?.source_url;
+        if (featured) rawImgs.push(featured);
+        const contentMatches =
+          html.match(/https?:\/\/(?:www\.)?josesorianoizquierdo\.es\/wp-content\/uploads\/[^"'\s)]+\.(?:jpe?g|png|webp)/gi) ?? [];
+        rawImgs.push(...contentMatches);
+
+        const uniqueFullImgs = Array.from(
+          new Set(
+            rawImgs
+              .map((u) => u.replace(/-\d+x\d+(?=\.(?:jpe?g|png|webp)$)/i, ''))
+              .filter((u) => !/logo|banner|avatar|icon|cabecera|portada-web/i.test(u))
+          )
+        );
+
+        let imgIdx = 0;
+        for (const imgUrl of uniqueFullImgs) {
+          if (seenImgs.has(imgUrl)) continue;
+          seenImgs.add(imgUrl);
+          imgIdx += 1;
+          const id = `jsi-${post.id}-${imgIdx}`;
+          if (existingIds.has(id)) continue;
+
+          const isSketch = /boceto|esb[oòó]s|llibret|dibuix|dibujo/i.test(imgUrl);
+          const displayTitle = isSketch
+            ? `${rawTitle} [Esbós]`
+            : `${rawTitle}${imgIdx > 1 ? ` (${imgIdx})` : ''}`;
+
+          candidates.push({
+            id,
+            title: displayTitle,
+            year,
+            commission,
+            artist,
+            motto,
+            category,
+            section,
+            pageUrl: post.link,
+            thumbUrl: imgUrl,
+          });
+          if (candidates.length >= clampedLimit) break;
+        }
+        if (candidates.length >= clampedLimit) break;
+      }
+
+      if (posts.length < 50) break;
+    }
+
+    progress.total = candidates.length;
+    progress.lastMessage = `Indexando ${candidates.length} fotos y esbozos históricos (1923–1999) de Soriano Izquierdo…`;
+
+    await runWithConcurrency(
+      candidates,
+      5,
+      async (item) => {
+        progress.processed += 1;
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'josesoriano',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: item.artist,
+            motto: item.motto,
+            category: item.category,
+            section: item.section,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // skip
+        }
+      },
+      50
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Archivo Soriano Izquierdo indexado: +${progress.added} imágenes históricas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+/**
+ * Indexes FotosFallas.com historical Museo Fallero (Ninots Indultats 1934–1999+)
+ * and the Fallas 1999 archive that were outside the main 2003–2026 gallery crawl.
+ */
+export async function indexFotosFallasHistorical(maxNewImages = 500): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('fotosfallas');
+  const seedPages = [
+    { url: 'https://www.fotosfallas.com/fallas_info/museo/ninots.htm', category: 'grande' as FallaCategory, label: 'Ninot Indultat' },
+    { url: 'https://www.fotosfallas.com/fallas_info/museo/ninots1.htm', category: 'grande' as FallaCategory, label: 'Ninot Indultat' },
+    { url: 'https://www.fotosfallas.com/fallas_info/museo/ninots-inf.htm', category: 'infantil' as FallaCategory, label: 'Ninot Indultat Infantil' },
+    { url: 'https://www.fotosfallas.com/fotos_fallas1999/', category: 'grande' as FallaCategory, label: 'Fallas 1999' },
+  ];
+
+  progress = {
+    running: true,
+    source: 'fotosfallas',
+    processed: 0,
+    total: maxNewImages,
+    added: 0,
+    lastMessage: 'Recorriendo Museo Fallero (Ninots Indultats) y Fallas 1999 en FotosFallas…',
+  };
+
+  try {
+    interface FfHistItem {
+      id: string;
+      title: string;
+      year: number | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: FfHistItem[] = [];
+    const seenImgs = new Set<string>();
+
+    for (const seed of seedPages) {
+      try {
+        const res = await fetch(seed.url, {
+          headers: { 'User-Agent': USER_AGENT },
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!res.ok) continue;
+        const html = await res.text();
+        const imgRegex = /<img[^>]+src=["']([^"']+\.(?:jpe?g|png|webp))["'][^>]*>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = imgRegex.exec(html)) !== null && candidates.length < maxNewImages) {
+          const rawSrc = m[1];
+          if (/logo|banner|boton|btn|ico|flecha|gif|menu|header|footer|publicidad|histats|contador|espacio|pixel/i.test(rawSrc)) {
+            continue;
+          }
+          let absUrl: string;
+          try {
+            absUrl = new URL(rawSrc, seed.url).toString();
+          } catch {
+            continue;
+          }
+          if (seenImgs.has(absUrl)) continue;
+          seenImgs.add(absUrl);
+
+          const tag = m[0];
+          const altMatch = tag.match(/alt=["']([^"']*)["']/i);
+          const altText = altMatch?.[1] ? decodeHtmlEntities(altMatch[1]).trim() : '';
+          const fname = absUrl.split('/').pop()?.replace(/\.[a-z]+$/i, '') ?? '';
+          const year =
+            extractYearFromText(altText) ??
+            extractYearFromText(fname) ??
+            (seed.url.includes('1999') ? 1999 : null);
+
+          const safeSlug = fname.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48);
+          const id = `ffh-${seed.category === 'infantil' ? 'i' : 'g'}-${year ?? 'x'}-${safeSlug}`;
+          if (existingIds.has(id)) continue;
+
+          candidates.push({
+            id,
+            title: altText.length >= 4 ? `${seed.label} — ${altText}` : `${seed.label} ${year ?? ''}`.trim(),
+            year,
+            category: seed.category,
+            pageUrl: seed.url,
+            thumbUrl: absUrl,
+          });
+        }
+      } catch {
+        // skip
+      }
+    }
+
+    progress.total = candidates.length;
+    await runWithConcurrency(
+      candidates,
+      5,
+      async (item) => {
+        progress.processed += 1;
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        if (!buf || buf.length < 3000) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'fotosfallas',
+            title: item.title,
+            year: item.year,
+            commission: null,
+            artist: null,
+            motto: null,
+            category: item.category,
+            section: item.title.includes('Ninot Indultat') ? 'Ninot Indultat' : null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // skip
+        }
+      },
+      40
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `FotosFallas histórico indexado: +${progress.added} imágenes (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+/**
+ * Indexes historical Fallas postcards, posters & archival photographs from Europeana
+ * public Search API (api2demo key, TYPE:IMAGE).
+ */
+export async function indexEuropeanaHistoricalFallas(maxNewImages = 150): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('europeana');
+  const queries = ['fallas valencia', 'falles valencia', 'falla valencia'];
+
+  progress = {
+    running: true,
+    source: 'europeana',
+    processed: 0,
+    total: maxNewImages,
+    added: 0,
+    lastMessage: 'Consultando archivo patrimonial Europeana…',
+  };
+
+  try {
+    interface EurItem {
+      id: string;
+      title: string;
+      year: number | null;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: EurItem[] = [];
+    const seen = new Set<string>();
+
+    for (const q of queries) {
+      if (candidates.length >= maxNewImages) break;
+      try {
+        const u = new URL('https://api.europeana.eu/record/v2/search.json');
+        u.searchParams.set('wskey', 'api2demo');
+        u.searchParams.set('query', q);
+        u.searchParams.set('qf', 'TYPE:IMAGE');
+        u.searchParams.set('rows', '100');
+        u.searchParams.set('media', 'true');
+
+        const res = await fetch(u.toString(), {
+          headers: { 'User-Agent': USER_AGENT },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          items?: Array<{
+            id?: string;
+            title?: string[];
+            year?: string[];
+            edmPreview?: string[];
+            guid?: string;
+            dataProvider?: string[];
+          }>;
+        };
+
+        for (const item of json.items ?? []) {
+          const rawId = item.id?.trim();
+          const thumbUrl = item.edmPreview?.[0]?.trim();
+          const title = item.title?.[0]?.trim();
+          if (!rawId || !thumbUrl || !title) continue;
+          if (!/fall[ae]s?|ninot|val[eè]nc/i.test(title)) continue;
+          if (/fallera\s+mayor|ofrenda|ofrena|masclet|indumentaria|traje|fuego|pirotecn/i.test(title)) {
+            continue;
+          }
+
+          const yearStr = item.year?.[0] ?? title;
+          const year = extractYearFromText(yearStr);
+          // Focus Europeana on historical material (pre-2000 or undated museum items)
+          if (year !== null && year >= 2000) continue;
+
+          const id = `eur-${rawId.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}`;
+          if (existingIds.has(id) || seen.has(id)) continue;
+          seen.add(id);
+
+          const provider = item.dataProvider?.[0]?.trim();
+          candidates.push({
+            id,
+            title: provider ? `${title} (${provider})` : title,
+            year,
+            pageUrl: item.guid?.trim() || `https://www.europeana.eu/item${rawId}`,
+            thumbUrl,
+          });
+          if (candidates.length >= maxNewImages) break;
+        }
+      } catch {
+        // skip
+      }
+    }
+
+    progress.total = candidates.length;
+    await runWithConcurrency(
+      candidates,
+      4,
+      async (item) => {
+        progress.processed += 1;
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'europeana',
+            title: item.title,
+            year: item.year,
+            commission: null,
+            artist: null,
+            motto: null,
+            category: 'grande',
+            section: 'Archivo Europeana',
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // skip
+        }
+      },
+      40
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Europeana histórico indexado: +${progress.added} imágenes (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}

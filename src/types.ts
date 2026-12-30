@@ -19,7 +19,9 @@ export type ReferenceSource =
   | 'donfalleret'
   | 'vivelasfallas'
   | 'fallasdeespecial'
-  | 'gremioartistas';
+  | 'gremioartistas'
+  | 'josesoriano'
+  | 'europeana';
 
 export type MatchSource =
   | 'local_archive'

@@ -324,7 +324,11 @@ function buildReferenceCatalogIdentification(
                                 ? 'Federación Especial'
                                 : match.source === 'gremioartistas'
                                   ? 'Gremio Artistas Falleros'
-                                  : 'Wikimedia Commons';
+                                  : match.source === 'josesoriano'
+                                    ? 'Archivo Soriano Izquierdo'
+                                    : match.source === 'europeana'
+                                      ? 'Europeana'
+                                      : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -390,7 +394,11 @@ function buildReferenceCatalogIdentification(
                                     ? 'Federación Especial'
                                     : m.source === 'gremioartistas'
                                       ? 'Gremio Artistas Falleros'
-                                      : 'Wikimedia Commons',
+                                      : m.source === 'josesoriano'
+                                        ? 'Archivo Soriano Izquierdo'
+                                        : m.source === 'europeana'
+                                          ? 'Europeana'
+                                          : 'Wikimedia Commons',
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
@@ -1046,7 +1054,9 @@ app.get('/api/database/references', (req, res) => {
     rawSource === 'donfalleret' ||
     rawSource === 'vivelasfallas' ||
     rawSource === 'fallasdeespecial' ||
-    rawSource === 'gremioartistas'
+    rawSource === 'gremioartistas' ||
+    rawSource === 'josesoriano' ||
+    rawSource === 'europeana'
       ? rawSource
       : undefined;
   const records = listReferenceImages(q, limit, source).map((rec) => ({

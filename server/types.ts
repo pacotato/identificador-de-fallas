@@ -20,6 +20,8 @@ export type ReferenceSource =
   | 'vivelasfallas'
   | 'fallasdeespecial'
   | 'gremioartistas'
+  | 'josesoriano'
+  | 'europeana'
   | 'community';
 
 export type MatchSource =

@@ -2154,7 +2154,11 @@ export function findReferenceGalleryByMetadata(
                                       ? 'Federación Especial'
                                       : r.source === 'gremioartistas'
                                         ? 'Gremio Artistas Falleros'
-                                        : 'Open Data València',
+                                        : r.source === 'josesoriano'
+                                          ? 'Archivo Soriano Izquierdo'
+                                          : r.source === 'europeana'
+                                            ? 'Europeana'
+                                            : 'Open Data València',
       });
     }
   }
