@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { Header } from './components/Header';
-import { UploadZone } from './components/UploadZone';
+import { UploadZone, type ManualLocation } from './components/UploadZone';
 import { ResultCard } from './components/ResultCard';
 import { HistoryPanel } from './components/HistoryPanel';
 import { DatabaseDrawer } from './components/DatabaseDrawer';
@@ -66,6 +66,8 @@ export function App() {
   const [dbStats, setDbStats] = useState<DatabaseStats | null>(null);
 
   const [image, setImage] = useState<PreparedImage | null>(null);
+  const [secondaryImage, setSecondaryImage] = useState<PreparedImage | null>(null);
+  const [manualLocation, setManualLocation] = useState<ManualLocation | null>(null);
   const [userHint, setUserHint] = useState('');
   const [lastAnalyzedHint, setLastAnalyzedHint] = useState('');
   const [useExifHints, setUseExifHints] = useState(true);
@@ -225,6 +227,8 @@ export function App() {
       setActiveExample(null);
       setViewingHistory(false);
       setResult(null);
+      setSecondaryImage(null);
+      setManualLocation(null);
       setUserHint('');
       setLastAnalyzedHint('');
       setRejectedCandidates([]);
@@ -299,12 +303,23 @@ export function App() {
           imageBase64: image.base64,
           lensImageBase64: image.lensBase64,
           mimeType: image.mimeType,
+          secondaryImageBase64: secondaryImage?.base64,
+          secondaryMimeType: secondaryImage?.mimeType,
           language,
           useSearchGrounding: true,
           useSerpApiLens: true,
           skipLocalMatch,
           userHint: userHint.trim() || undefined,
-          exifHints: useExifHints && image.exif ? image.exif : undefined,
+          exifHints:
+            manualLocation
+              ? {
+                  ...(useExifHints && image.exif ? image.exif : {}),
+                  latitude: manualLocation.lat,
+                  longitude: manualLocation.lng,
+                }
+              : useExifHints && image.exif
+                ? image.exif
+                : undefined,
           visualSignature: image.visualSignature,
           rejectedCandidates: effectiveRejected.length > 0 ? effectiveRejected : undefined,
         }),
@@ -355,6 +370,8 @@ export function App() {
 
   const handleClearImage = () => {
     setImage(null);
+    setSecondaryImage(null);
+    setManualLocation(null);
     setResult(null);
     setActiveExample(null);
     setViewingHistory(false);
@@ -708,13 +725,30 @@ export function App() {
                 t={t}
                 language={language}
                 image={image}
+                secondaryImage={secondaryImage}
+                onSecondaryFileSelected={(file) => {
+                  void prepareImageFile(file)
+                    .then((prep) => setSecondaryImage(prep))
+                    .catch(() => undefined);
+                }}
+                onClearSecondaryImage={() => setSecondaryImage(null)}
+                onUpdateImage={(next) => {
+                  setImage(next);
+                  setResult(null);
+                  setRejectedCandidates([]);
+                }}
+                manualLocation={manualLocation}
+                onManualLocationChange={setManualLocation}
                 hasResult={Boolean(result)}
                 isExample={Boolean(activeExample)}
                 isHistoryView={viewingHistory}
                 canReanalyzeWithChanges={
                   !activeExample &&
                   !viewingHistory &&
-                  (userHint.trim() !== lastAnalyzedHint || useExifHints !== lastAnalyzedExif)
+                  (userHint.trim() !== lastAnalyzedHint ||
+                    useExifHints !== lastAnalyzedExif ||
+                    Boolean(secondaryImage) ||
+                    Boolean(manualLocation))
                 }
                 userHint={userHint}
                 onUserHintChange={setUserHint}

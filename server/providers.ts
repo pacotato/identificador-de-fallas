@@ -143,6 +143,8 @@ interface IdentifyParams {
   model: string;
   imageBase64: string;
   mimeType: string;
+  secondaryImageBase64?: string;
+  secondaryMimeType?: string;
   language: Language;
   useSearchGrounding: boolean;
   userHint?: string;
@@ -258,6 +260,19 @@ async function callGeminiOnce(
               data: params.imageBase64,
             },
           },
+          ...(params.secondaryImageBase64
+            ? [
+                {
+                  inline_data: {
+                    mime_type: params.secondaryMimeType || 'image/jpeg',
+                    data: params.secondaryImageBase64,
+                  },
+                },
+                {
+                  text: 'IMPORTANT: Two photographs are attached showing the EXACT SAME falla monument (e.g., different angle, detail, or plaque close-up). Combine visual clues and readable OCR text from BOTH images.',
+                },
+              ]
+            : []),
           { text: userPrompt },
         ],
       },
@@ -1217,6 +1232,7 @@ export async function verifyAndAttachVisualCandidates(params: {
   model: string;
   language: Language;
   allLensMatches: LensMatch[];
+  referenceMatches?: ReferenceImageRecord[];
   semanticMatches?: ReferenceImageRecord[];
   catalogPhotoCandidates?: CatalogFilteredHit[];
   rejectedCandidates?: RejectedCandidate[];
@@ -1342,6 +1358,50 @@ export async function verifyAndAttachVisualCandidates(params: {
       presetPageUrl: lm.link,
       presetSourceLabel: lm.source || 'Google Lens',
     });
+  }
+
+  // 3b) Top local perceptual matches (dHash + center-crop + flip + monumentBox hits across 68k+ photos!)
+  // Ensures high-scoring local catalog hits always compete in visual side-by-side verification.
+  let refAdded = 0;
+  for (const rm of (params.referenceMatches ?? []).slice(0, 3)) {
+    if (refAdded >= 2 || drafts.length >= 10) break;
+    if (!rm.thumbUrl) continue;
+    if (
+      isCandidateRejected(
+        {
+          year: rm.year,
+          commission: rm.commission ?? rm.title,
+          motto: rm.motto,
+          referenceImageUrl: rm.thumbUrl,
+        },
+        params.rejectedCandidates
+      )
+    ) {
+      continue;
+    }
+    const before = drafts.length;
+    pushDraft({
+      id: `cand-ref-${drafts.length}`,
+      isPrimary: false,
+      belongsToPrimary: false,
+      year: rm.year,
+      artist: rm.artist,
+      commission: rm.commission ?? rm.title,
+      motto: rm.motto,
+      category: rm.category,
+      section: rm.section,
+      summary: result.summary,
+      visualClues: result.visualClues,
+      fieldCertainty: {
+        year: rm.year ? 'probable' : 'desconocido',
+        artist: rm.artist ? 'probable' : 'desconocido',
+        commission: rm.commission ? 'probable' : 'desconocido',
+      },
+      presetImageUrl: rm.thumbUrl,
+      presetPageUrl: rm.pageUrl,
+      presetSourceLabel: `Catálogo local (${rm.source})`,
+    });
+    if (drafts.length > before) refAdded++;
   }
 
   // 4) Top cloud semantic vector matches (angle-invariant Turso DiskANN hits!)

@@ -43,6 +43,17 @@ export interface Translations {
   hintNudgeChipGrande: string;
   hintNudgeChipInfantil: string;
   hintNudgeAction: string;
+  rotatePhoto: string;
+  cropPhoto: string;
+  applyCrop: string;
+  cancelCrop: string;
+  cropHint: string;
+  secondPhotoLabel: string;
+  secondPhotoAdd: string;
+  secondPhotoRemove: string;
+  manualLocationLabel: string;
+  manualLocationPlaceholder: string;
+  manualLocationClear: string;
   analyzeButton: string;
   analyzingButton: string;
   analyzingSteps: string[];
@@ -151,6 +162,17 @@ const ES: Translations = {
   hintNudgeChipGrande: 'Grande',
   hintNudgeChipInfantil: 'Infantil',
   hintNudgeAction: 'Reanalizar con pista',
+  rotatePhoto: 'Rotar 90°',
+  cropPhoto: 'Recortar',
+  applyCrop: 'Aplicar recorte',
+  cancelCrop: 'Cancelar',
+  cropHint: 'Arrastra sobre la foto para encuadrar solo la falla',
+  secondPhotoLabel: '2.ª foto opcional (otro ángulo o cartel)',
+  secondPhotoAdd: 'Añadir 2.ª foto',
+  secondPhotoRemove: 'Quitar 2.ª foto',
+  manualLocationLabel: '¿Dónde la hiciste? (opcional, si no hay GPS)',
+  manualLocationPlaceholder: 'Busca calle o comisión (ej. Pilar, Na Jordana…)',
+  manualLocationClear: 'Quitar ubicación',
   analyzeButton: 'Identificar falla',
   analyzingButton: 'Identificando…',
   analyzingSteps: [
@@ -283,6 +305,17 @@ const VA: Translations = {
   hintNudgeChipGrande: 'Gran',
   hintNudgeChipInfantil: 'Infantil',
   hintNudgeAction: 'Reanalitzar amb pista',
+  rotatePhoto: 'Rotar 90°',
+  cropPhoto: 'Retallar',
+  applyCrop: 'Aplicar retall',
+  cancelCrop: 'Cancel·lar',
+  cropHint: 'Arrossega sobre la foto per a enquadrar només la falla',
+  secondPhotoLabel: '2a foto opcional (un altre angle o cartell)',
+  secondPhotoAdd: 'Afegir 2a foto',
+  secondPhotoRemove: 'Llevar 2a foto',
+  manualLocationLabel: 'On la vas fer? (opcional, si no hi ha GPS)',
+  manualLocationPlaceholder: 'Cerca carrer o comissió (ex. Pilar, Na Jordana…)',
+  manualLocationClear: 'Llevar ubicació',
   analyzeButton: 'Identificar falla',
   analyzingButton: 'Identificant…',
   analyzingSteps: [
@@ -415,6 +448,17 @@ const EN: Translations = {
   hintNudgeChipGrande: 'Main',
   hintNudgeChipInfantil: 'Children’s',
   hintNudgeAction: 'Re-analyze with hint',
+  rotatePhoto: 'Rotate 90°',
+  cropPhoto: 'Crop',
+  applyCrop: 'Apply crop',
+  cancelCrop: 'Cancel',
+  cropHint: 'Drag over the photo to frame only the falla',
+  secondPhotoLabel: 'Optional 2nd photo (other angle or plaque)',
+  secondPhotoAdd: 'Add 2nd photo',
+  secondPhotoRemove: 'Remove 2nd photo',
+  manualLocationLabel: 'Where was it taken? (optional, no GPS)',
+  manualLocationPlaceholder: 'Search street or commission (e.g. Pilar…)',
+  manualLocationClear: 'Clear location',
   analyzeButton: 'Identify falla',
   analyzingButton: 'Identifying…',
   analyzingSteps: [
@@ -547,6 +591,17 @@ const FR: Translations = {
   hintNudgeChipGrande: 'Grande',
   hintNudgeChipInfantil: 'Infantil',
   hintNudgeAction: 'Réanalyser avec indice',
+  rotatePhoto: 'Pivoter 90°',
+  cropPhoto: 'Recadrer',
+  applyCrop: 'Appliquer',
+  cancelCrop: 'Annuler',
+  cropHint: 'Faites glisser pour cadrer uniquement la falla',
+  secondPhotoLabel: '2e photo optionnelle (autre angle ou panneau)',
+  secondPhotoAdd: 'Ajouter une 2e photo',
+  secondPhotoRemove: 'Retirer la 2e photo',
+  manualLocationLabel: 'Où a-t-elle été prise ? (optionnel, sans GPS)',
+  manualLocationPlaceholder: 'Rechercher une rue ou commission…',
+  manualLocationClear: 'Retirer le lieu',
   analyzeButton: 'Identifier la falla',
   analyzingButton: 'Identification…',
   analyzingSteps: [
@@ -679,6 +734,17 @@ const DE: Translations = {
   hintNudgeChipGrande: 'Große',
   hintNudgeChipInfantil: 'Kinder',
   hintNudgeAction: 'Mit Hinweis erneut prüfen',
+  rotatePhoto: '90° drehen',
+  cropPhoto: 'Zuschneiden',
+  applyCrop: 'Übernehmen',
+  cancelCrop: 'Abbrechen',
+  cropHint: 'Ziehen Sie über das Foto, um nur die Falla einzurahmen',
+  secondPhotoLabel: 'Optionale 2. Aufnahme (anderer Winkel / Schild)',
+  secondPhotoAdd: '2. Foto hinzufügen',
+  secondPhotoRemove: '2. Foto entfernen',
+  manualLocationLabel: 'Wo aufgenommen? (optional, ohne GPS)',
+  manualLocationPlaceholder: 'Straße oder Kommission suchen…',
+  manualLocationClear: 'Ort entfernen',
   analyzeButton: 'Falla erkennen',
   analyzingButton: 'Wird erkannt…',
   analyzingSteps: [
@@ -811,6 +877,17 @@ const IT: Translations = {
   hintNudgeChipGrande: 'Grande',
   hintNudgeChipInfantil: 'Infantil',
   hintNudgeAction: 'Rianalizza con indizio',
+  rotatePhoto: 'Ruota 90°',
+  cropPhoto: 'Ritaglia',
+  applyCrop: 'Applica ritaglio',
+  cancelCrop: 'Annulla',
+  cropHint: 'Trascina sulla foto per inquadrare solo la falla',
+  secondPhotoLabel: '2ª foto opzionale (altro angolo o cartello)',
+  secondPhotoAdd: 'Aggiungi 2ª foto',
+  secondPhotoRemove: 'Rimuovi 2ª foto',
+  manualLocationLabel: 'Dove è stata scattata? (opzionale, senza GPS)',
+  manualLocationPlaceholder: 'Cerca via o commissione…',
+  manualLocationClear: 'Rimuovi luogo',
   analyzeButton: 'Identifica falla',
   analyzingButton: 'Identificazione…',
   analyzingSteps: [

@@ -102,6 +102,9 @@ function computeVisualSignature(img: HTMLImageElement): VisualSignature {
   if (!hCtx) {
     throw new Error('No se pudo calcular la firma visual.');
   }
+  // Fill white background so transparent PNGs match server-side sharp flattening
+  hCtx.fillStyle = '#ffffff';
+  hCtx.fillRect(0, 0, 9, 8);
   hCtx.drawImage(img, 0, 0, 9, 8);
   const hPixels = hCtx.getImageData(0, 0, 9, 8).data;
 
@@ -130,6 +133,8 @@ function computeVisualSignature(img: HTMLImageElement): VisualSignature {
   if (!gCtx) {
     throw new Error('No se pudo calcular el descriptor de color.');
   }
+  gCtx.fillStyle = '#ffffff';
+  gCtx.fillRect(0, 0, 8, 8);
   gCtx.drawImage(img, 0, 0, 8, 8);
   const gPixels = gCtx.getImageData(0, 0, 8, 8).data;
 
@@ -183,4 +188,135 @@ export async function prepareImageFile(file: File): Promise<PreparedImage> {
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+function buildPreparedFromCanvas(
+  canvas: HTMLCanvasElement,
+  prev: PreparedImage
+): PreparedImage {
+  const mainRatio = Math.min(1, MAX_DIMENSION / Math.max(canvas.width, canvas.height));
+  const w = Math.max(1, Math.round(canvas.width * mainRatio));
+  const h = Math.max(1, Math.round(canvas.height * mainRatio));
+
+  const mainCanvas = document.createElement('canvas');
+  mainCanvas.width = w;
+  mainCanvas.height = h;
+  const mCtx = mainCanvas.getContext('2d');
+  if (!mCtx) throw new Error('Canvas no disponible.');
+  mCtx.fillStyle = '#ffffff';
+  mCtx.fillRect(0, 0, w, h);
+  mCtx.drawImage(canvas, 0, 0, w, h);
+  const mainUrl = mainCanvas.toDataURL('image/jpeg', 0.88);
+
+  const scaleToDataUrl = (maxDim: number, q: number): string => {
+    const r = Math.min(1, maxDim / Math.max(w, h));
+    const cw = Math.max(1, Math.round(w * r));
+    const ch = Math.max(1, Math.round(h * r));
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const ctx = c.getContext('2d');
+    if (!ctx) return mainUrl;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.drawImage(mainCanvas, 0, 0, cw, ch);
+    return c.toDataURL('image/jpeg', q);
+  };
+
+  let lensUrl = scaleToDataUrl(LENS_DIMENSION, 0.78);
+  let lensBase64 = lensUrl.replace(/^data:image\/jpeg;base64,/, '');
+  if (lensBase64.length * 0.75 > 450 * 1024) {
+    lensUrl = scaleToDataUrl(680, 0.68);
+    lensBase64 = lensUrl.replace(/^data:image\/jpeg;base64,/, '');
+  }
+  const thumbUrl = scaleToDataUrl(THUMB_DIMENSION, 0.72);
+
+  // Recompute dHash & colorVec from transformed canvas (white background)
+  const hC = document.createElement('canvas');
+  hC.width = 9;
+  hC.height = 8;
+  const hCtx = hC.getContext('2d');
+  const bits: number[] = [];
+  if (hCtx) {
+    hCtx.fillStyle = '#ffffff';
+    hCtx.fillRect(0, 0, 9, 8);
+    hCtx.drawImage(mainCanvas, 0, 0, 9, 8);
+    const hp = hCtx.getImageData(0, 0, 9, 8).data;
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 8; x++) {
+        const i1 = (y * 9 + x) * 4;
+        const i2 = (y * 9 + x + 1) * 4;
+        const lum1 = 0.299 * hp[i1] + 0.587 * hp[i1 + 1] + 0.114 * hp[i1 + 2];
+        const lum2 = 0.299 * hp[i2] + 0.587 * hp[i2 + 1] + 0.114 * hp[i2 + 2];
+        bits.push(lum1 > lum2 ? 1 : 0);
+      }
+    }
+  }
+  let dHash = '';
+  for (let i = 0; i < 64; i += 4) {
+    const nibble = (bits[i] << 3) | (bits[i + 1] << 2) | (bits[i + 2] << 1) | bits[i + 3];
+    dHash += nibble.toString(16);
+  }
+
+  const gC = document.createElement('canvas');
+  gC.width = 8;
+  gC.height = 8;
+  const gCtx = gC.getContext('2d');
+  const colorVec: number[] = [];
+  if (gCtx) {
+    gCtx.fillStyle = '#ffffff';
+    gCtx.fillRect(0, 0, 8, 8);
+    gCtx.drawImage(mainCanvas, 0, 0, 8, 8);
+    const gp = gCtx.getImageData(0, 0, 8, 8).data;
+    for (let i = 0; i < gp.length; i += 4) {
+      colorVec.push(
+        Math.round((gp[i] / 255) * 1000) / 1000,
+        Math.round((gp[i + 1] / 255) * 1000) / 1000,
+        Math.round((gp[i + 2] / 255) * 1000) / 1000
+      );
+    }
+  }
+
+  return {
+    ...prev,
+    mimeType: 'image/jpeg',
+    base64: mainUrl.replace(/^data:image\/jpeg;base64,/, ''),
+    lensBase64,
+    previewUrl: mainUrl,
+    thumbDataUrl: thumbUrl,
+    width: w,
+    height: h,
+    visualSignature: { dHash, colorVec },
+  };
+}
+
+export async function rotatePreparedImage(prev: PreparedImage): Promise<PreparedImage> {
+  const img = await loadImageElement(prev.previewUrl);
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalHeight;
+  canvas.height = img.naturalWidth;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas no disponible.');
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  return buildPreparedFromCanvas(canvas, prev);
+}
+
+export async function cropPreparedImage(
+  prev: PreparedImage,
+  rect: { x: number; y: number; w: number; h: number }
+): Promise<PreparedImage> {
+  const img = await loadImageElement(prev.previewUrl);
+  const sx = Math.max(0, Math.round(rect.x * img.naturalWidth));
+  const sy = Math.max(0, Math.round(rect.y * img.naturalHeight));
+  const sw = Math.max(32, Math.min(img.naturalWidth - sx, Math.round(rect.w * img.naturalWidth)));
+  const sh = Math.max(32, Math.min(img.naturalHeight - sy, Math.round(rect.h * img.naturalHeight)));
+  const canvas = document.createElement('canvas');
+  canvas.width = sw;
+  canvas.height = sh;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas no disponible.');
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  return buildPreparedFromCanvas(canvas, prev);
 }

@@ -109,8 +109,11 @@ export function selectPriorityCandidates(
     .all() as unknown as CandidateRow[];
 
   // Deduplicate so we cover MANY distinct monuments first:
-  // Up to 3 real angles for Municipal / Sección Especial, and up to VECTOR_ANGLES_PER_FALLA (default 2) for others.
-  const defaultMaxAngles = Math.max(1, Math.min(4, Number(process.env.VECTOR_ANGLES_PER_FALLA) || 2));
+  // Default 1 clean photo per distinct monument in the primary pass (covers 2-3x more unique
+  // fallas on free-tier daily quota!); extra angles are configurable via VECTOR_ANGLES_PER_FALLA
+  // / VECTOR_ICONIC_ANGLES and fill in via secondaryPass once unique monuments are covered.
+  const defaultMaxAngles = Math.max(1, Math.min(4, Number(process.env.VECTOR_ANGLES_PER_FALLA) || 1));
+  const iconicMaxAngles = Math.max(defaultMaxAngles, Math.min(4, Number(process.env.VECTOR_ICONIC_ANGLES) || defaultMaxAngles));
   const historicalReservePct = Math.max(0, Math.min(40, Number(process.env.VECTOR_HISTORICAL_RESERVE_PCT) || 15));
   const historicalQuota = Math.round((limit * historicalReservePct) / 100);
 
@@ -156,7 +159,7 @@ export function selectPriorityCandidates(
       if (historicalPass.length >= historicalQuota) break;
       const key = buildFallaAngleKey(r);
       const seen = perFallaCount.get(key) ?? 0;
-      if (seen < 2) {
+      if (seen < defaultMaxAngles) {
         perFallaCount.set(key, seen + 1);
         pickedIds.add(r.id);
         historicalPass.push(toRecord(r));
@@ -175,7 +178,7 @@ export function selectPriorityCandidates(
       metaText.includes('municipal') ||
       metaText.includes('especial') ||
       r.source === 'fallasdeespecial';
-    const maxAngles = isIconic ? Math.max(3, defaultMaxAngles) : defaultMaxAngles;
+    const maxAngles = isIconic ? iconicMaxAngles : defaultMaxAngles;
 
     const key = buildFallaAngleKey(r);
     const seen = perFallaCount.get(key) ?? 0;

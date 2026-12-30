@@ -1527,6 +1527,14 @@ app.post('/api/identify', async (req, res) => {
       typeof body.mimeType === 'string' && ALLOWED_MIME_TYPES.has(body.mimeType.toLowerCase())
         ? body.mimeType.toLowerCase()
         : 'image/jpeg';
+    const secondaryImageBase64 =
+      typeof body.secondaryImageBase64 === 'string' && body.secondaryImageBase64.trim().length > 100
+        ? body.secondaryImageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+        : undefined;
+    const secondaryMimeType =
+      typeof body.secondaryMimeType === 'string' && ALLOWED_MIME_TYPES.has(body.secondaryMimeType.toLowerCase())
+        ? body.secondaryMimeType.toLowerCase()
+        : 'image/jpeg';
 
     const salt = process.env.VOTER_HASH_SALT || 'identificador-fallas-v1';
     const voterHash = crypto
@@ -1915,6 +1923,8 @@ app.post('/api/identify', async (req, res) => {
       model,
       imageBase64: cleanBase64,
       mimeType,
+      secondaryImageBase64,
+      secondaryMimeType,
       language,
       useSearchGrounding,
       userHint: typeof body.userHint === 'string' ? body.userHint.slice(0, 400) : undefined,
@@ -2145,6 +2155,8 @@ app.post('/api/identify', async (req, res) => {
             model,
             imageBase64: cleanBase64,
             mimeType,
+            secondaryImageBase64,
+            secondaryMimeType,
             language,
             useSearchGrounding,
             userHint:
@@ -2166,6 +2178,63 @@ app.post('/api/identify', async (req, res) => {
       }
     }
 
+    // Stage 2b: Smart model escalation on hard/uncertain photos!
+    // Keeps fast & cheap gemini-3.5-flash-lite for easy photos, and escalates automatically
+    // to gemini-3.5-flash (stronger spatial vision + reasoning, separate free quota) when
+    // confidence is low and the user didn't explicitly pin a different model.
+    const usedLiteModel = /flash-lite/i.test(result.modelUsed || model);
+    const shouldEscalateModel =
+      result.isFalla &&
+      usedLiteModel &&
+      !reqBody?.model &&
+      (result.confidence === 'baja' ||
+        (result.confidence === 'media' && result.fieldCertainty.commission !== 'confirmado'));
+
+    if (shouldEscalateModel) {
+      try {
+        const escalated = await identifyWithGemini({
+          apiKey,
+          model: 'gemini-3.5-flash',
+          imageBase64: cleanBase64,
+          mimeType,
+          secondaryImageBase64,
+          secondaryMimeType,
+          language,
+          useSearchGrounding,
+          userHint:
+            typeof body.userHint === 'string' ? body.userHint.slice(0, 400) : undefined,
+          exifHints: body.exifHints,
+          nearbyCommissions,
+          lensMatches: lensResult.matches,
+          detectiveWebMatches: allWebMatches.slice(lensResult.matches.length),
+          catalogKeywordHits: catalogPhotoCandidates,
+          referenceMatches,
+          semanticMatches,
+          partialArchiveMatches,
+          rejectedCandidates,
+          diagnosticsBase: {
+            ...diagnosticsBase,
+            detectivePassUsed: true,
+            semanticSearchUsed,
+            semanticMatchesCount: semanticMatches.length,
+          },
+        });
+        const prevScore = result.confidenceScore ?? 0;
+        const nextScore = escalated.confidenceScore ?? 0;
+        const rankConf = (c: FallaIdentification['confidence']) =>
+          c === 'alta' ? 3 : c === 'media' ? 2 : 1;
+        if (
+          rankConf(escalated.confidence) > rankConf(result.confidence) ||
+          (escalated.confidence === result.confidence && nextScore >= prevScore + 5) ||
+          (!result.commission && Boolean(escalated.commission))
+        ) {
+          result = escalated;
+        }
+      } catch {
+        // Keep flash-lite result cleanly if flash quota is unavailable
+      }
+    }
+
     // Stage 3: Strict 2-Image Visual Verification Gatekeeper!
     // Fetches real reference photo(s) for proposed candidate(s), compares BOTH images side-by-side
     // with Gemini to eliminate false positives, and attaches visualCandidates for "¿Es esta falla?".
@@ -2179,6 +2248,7 @@ app.post('/api/identify', async (req, res) => {
         model: result.modelUsed || model,
         language,
         allLensMatches: allWebMatches,
+        referenceMatches,
         semanticMatches,
         catalogPhotoCandidates,
         rejectedCandidates,

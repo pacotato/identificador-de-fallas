@@ -8,6 +8,7 @@ import {
 } from './prompt.js';
 import {
   computeVisualSimilarity,
+  decodeHtmlEntitiesInReferenceImages,
   findCommunityRejectionsForPhoto,
   findReferencePhotoByMetadata,
   findRejectedGalleryUrlsForFalla,
@@ -1031,4 +1032,24 @@ test('selectTursoFastPathCandidate only approves high-confidence complete real p
   assert.equal(selectTursoFastPathCandidate([{ ...base, artist: null }]), null);
   assert.equal(selectTursoFastPathCandidate([{ ...base, source: 'valencia_boceto' }]), null);
   assert.equal(selectTursoFastPathCandidate([{ ...base, title: 'Falla 1946 [Esbós]' }]), null);
+});
+
+test('decodeHtmlEntitiesInReferenceImages cleans numeric HTML entities', () => {
+  loadSeedSnapshotIfEmpty();
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT OR REPLACE INTO reference_images
+     (id, source, title, year, commission, artist, motto, category, section, page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at)
+     VALUES (?, 'distritofallas', ?, 2024, ?, NULL, ?, 'grande', NULL, 'https://example.com', 'https://example.com/t.jpg', NULL, NULL, '0000000000000000', '[]', ?)`
+  ).run('df-test-html-ent', 'Falla &#8217;El Test&#8230;', 'Plaza &#34;Demo&#34;', 'Lema &#8220;Ok&#8221;', now);
+
+  decodeHtmlEntitiesInReferenceImages(db);
+  const row = db
+    .prepare('SELECT title, commission, motto FROM reference_images WHERE id = ?')
+    .get('df-test-html-ent') as { title: string; commission: string; motto: string };
+  assert.equal(row.title, 'Falla ’El Test…');
+  assert.equal(row.commission, 'Plaza "Demo"');
+  assert.equal(row.motto, 'Lema “Ok”');
+  db.prepare('DELETE FROM reference_images WHERE id = ?').run('df-test-html-ent');
 });

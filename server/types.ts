@@ -221,6 +221,8 @@ export interface IndexingProgress {
 
 export interface IdentifyRequest {
   imageBase64: string;
+  secondaryImageBase64?: string;
+  secondaryMimeType?: string;
   lensImageBase64?: string;
   mimeType: string;
   language?: Language;
