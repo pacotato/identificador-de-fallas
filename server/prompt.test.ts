@@ -11,6 +11,7 @@ import {
   decodeHtmlEntitiesInReferenceImages,
   deduplicateReferenceImagesByThumbUrl,
   findCommunityRejectionsForPhoto,
+  findReferenceImageByUrl,
   findReferencePhotoByMetadata,
   findRejectedGalleryUrlsForFalla,
   findVerifiedCommunityMatches,
@@ -20,6 +21,7 @@ import {
   isMonochromeOrSepiaColorVec,
   listReferenceImages,
   loadSeedSnapshotIfEmpty,
+  lookupOfficialCensoByCommission,
   parseUserHintFilters,
   recordCommunityConfirmation,
   recordCommunityRejection,
@@ -34,8 +36,10 @@ import {
 } from './valencia-names.js';
 import {
   buildDetectiveWebQueries,
+  extractFullArticleTextFromHtml,
   extractMatchesFromGoogleCloudVision,
   extractPhotosFromArticleHtml,
+  extractReadableSnippet,
   extractVisionHintKeywords,
   isArchiveMediaUrl,
   isArchiveOrExactCandidate,
@@ -51,7 +55,13 @@ import {
   selectPriorityCandidates,
 } from './vectorize-catalog.js';
 import { computeMultiVisualSignaturesFromBuffer } from './visual.js';
-import { isCandidateRejected, localizeProviderError, selectTursoFastPathCandidate } from './providers.js';
+import {
+  isCandidateRejected,
+  lensMatchesPrimaryTopic,
+  localizeProviderError,
+  mergeVerifiedCandidateIntoResult,
+  selectTursoFastPathCandidate,
+} from './providers.js';
 
 test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
   const raw = `Aquí tienes la ficha:
@@ -1171,4 +1181,227 @@ test('monthly usage counters increment cleanly in SQLite meta table', () => {
   assert.equal(incrementMonthlyUsageCount(key), 2);
   assert.equal(getMonthlyUsageCount(key), 2);
   db.prepare('DELETE FROM meta WHERE key = ?').run(key);
+});
+
+test('BDFallas dossier HTML keeps <header class="monument-dossier-hero"> and strips site chrome & monument-context', () => {
+  const bdfHtml = `<!doctype html><html><head>
+    <title>PLAZA DEL PILAR (1973) | BDFallas</title>
+    <meta property="og:image" content="https://www.bdfallas.com/static/public/fotos/18339-1-med.webp" />
+    <script type="application/ld+json">
+      {"@type":"VisualArtwork","name":"PLAZA DEL PILAR","description":"PROGRÉS","dateCreated":"1973","creator":{"name":"ALFREDO RUIZ FERRER"}}
+    </script>
+  </head><body>
+    <header class="site-header" data-site-header><nav>Inicio · Buscador</nav></header>
+    <main id="main-content">
+      <article class="archive-detail monument-detail-page">
+        <header class="monument-dossier-hero" aria-label="Identidad de la obra">
+          <section class="monument-hero-archive">
+            <img src="https://www.bdfallas.com/static/public/fotos/18339-2-med.webp" width="500" height="600" />
+          </section>
+          <h1>PLAZA DEL PILAR</h1>
+          <section class="monument-dossier-facts">
+            <dl>
+              <dt>Año</dt><dd>1973</dd>
+              <dt>Sección</dt><dd>ESPECIAL</dd>
+              <dt>Artista</dt><dd>ALFREDO RUIZ FERRER</dd>
+              <dt>Premios</dt><dd>4º SECCIÓN</dd>
+            </dl>
+          </section>
+        </header>
+        <section class="monument-context" aria-label="Obras relacionadas">
+          <section>
+            <h2>Otras obras del artista</h2>
+            <p>2008 · 4ªA CONCEPTO, PERCEPTO Y AFECTO MOSEN SORELL-CORONA ALFREDO RUIZ FERRER</p>
+            <img src="https://www.bdfallas.com/static/public/fotos/4152-other-gr.webp" width="500" height="600" />
+          </section>
+        </section>
+      </article>
+    </main>
+  </body></html>`;
+
+  const snippet = extractReadableSnippet(bdfHtml) ?? '';
+  assert.ok(snippet.includes('1973'), `Expected snippet to contain 1973: ${snippet}`);
+  assert.ok(snippet.includes('ALFREDO RUIZ FERRER'), `Expected snippet to contain artist: ${snippet}`);
+  assert.ok(snippet.includes('PROGRÉS'), `Expected snippet to contain motto: ${snippet}`);
+  assert.ok(!snippet.includes('CONCEPTO, PERCEPTO'), `Related work leaked into snippet: ${snippet}`);
+
+  const fullText = extractFullArticleTextFromHtml(bdfHtml) ?? '';
+  assert.ok(fullText.includes('PLAZA DEL PILAR'));
+  assert.ok(fullText.includes('1973'));
+  assert.ok(fullText.includes('ALFREDO RUIZ FERRER'));
+  assert.ok(fullText.includes('4º SECCIÓN'));
+  assert.ok(!fullText.includes('MOSEN SORELL-CORONA'), `Related work leaked into fullText: ${fullText}`);
+  assert.ok(!fullText.includes('Inicio · Buscador'), `Site header leaked into fullText: ${fullText}`);
+
+  const photos = extractPhotosFromArticleHtml(
+    bdfHtml,
+    'https://www.bdfallas.com/falla/plaza-del-pilar/18339/',
+    'PLAZA DEL PILAR (1973)',
+    'BDFallas',
+    5
+  );
+  assert.equal(photos.length, 2);
+  assert.ok(photos.every((p) => p.imageUrl.includes('/18339-')));
+});
+
+test('lensMatchesPrimaryTopic rejects artist-only overlap and year/commission conflicts', () => {
+  const wrongGuess = parseIdentificationResponse({
+    rawText: JSON.stringify({
+      isFalla: true,
+      year: 1971,
+      artist: 'Alfredo Ruiz Ferrer',
+      commission: 'Pie de la Cruz - D. Juan de Villarrasa',
+      commissionNumber: '29',
+      motto: 'BRUIXERIES',
+      category: 'grande',
+      confidence: 'media',
+      confidenceScore: 70,
+      fieldCertainty: { year: 'probable', artist: 'confirmado', commission: 'probable' },
+      summary: 'Hipótesis inicial.',
+    }),
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    sources: [],
+    matchSource: 'ai_with_lens',
+  });
+
+  // Real Lens hit for Plaza del Pilar 1973 shares ONLY artist ("Alfredo Ruiz Ferrer") -> MUST NOT match primary!
+  assert.equal(
+    lensMatchesPrimaryTopic(
+      {
+        title: 'PLAZA DEL PILAR (1973) | BDFallas',
+        link: 'https://www.bdfallas.com/falla/plaza-del-pilar/18339/',
+        pageSnippet: 'Obra: PLAZA DEL PILAR · Año: 1973 · Artista: ALFREDO RUIZ FERRER · Lema: PROGRÉS',
+        isSpecialistSource: true,
+      },
+      wrongGuess
+    ),
+    false
+  );
+
+  // Artist profile page MUST NEVER match primary topic
+  assert.equal(
+    lensMatchesPrimaryTopic(
+      {
+        title: 'ALFREDO RUIZ FERRER | Artista fallero | BDFallas',
+        link: 'https://www.bdfallas.com/artista/alfredo-ruiz-ferrer/416/',
+        pageSnippet: 'Pie de la Cruz 1971 Alfredo Ruiz Ferrer',
+        isSpecialistSource: true,
+      },
+      wrongGuess
+    ),
+    false
+  );
+
+  // Exact same commission & year DOES match
+  assert.equal(
+    lensMatchesPrimaryTopic(
+      {
+        title: 'PIE DE LA CRUZ - D. JUAN DE VILLARRASA (1971) | BDFallas',
+        link: 'https://www.bdfallas.com/falla/pie-de-la-cruz-d-juan-de-villarrasa/18233/',
+        pageSnippet: 'Artista: ALFREDO RUIZ FERRER · BRUIXERIES',
+        isSpecialistSource: true,
+      },
+      wrongGuess
+    ),
+    true
+  );
+});
+
+test('official censo validation, URL catalog lookup, and mergeVerifiedCandidateIntoResult prevent stale/wrong metadata', () => {
+  loadSeedSnapshotIfEmpty();
+
+  // Bilingual censo lookup
+  const pilarEs = lookupOfficialCensoByCommission('Plaza del Pilar');
+  const pilarVa = lookupOfficialCensoByCommission('Plaça del Pilar');
+  assert.equal(pilarEs?.censoId, 34);
+  assert.equal(pilarVa?.censoId, 34);
+
+  // Authoritative catalog lookup by BDFallas page URL and by BDFallas image URL on an artist page
+  const byPage = findReferenceImageByUrl('https://www.bdfallas.com/falla/plaza-del-pilar/18339/', null);
+  assert.equal(byPage?.year, 1973);
+  assert.equal(byPage?.commission, 'Plaza del Pilar');
+  assert.equal(byPage?.artist, 'Alfredo Ruiz Ferrer');
+
+  const byThumbOnArtistPage = findReferenceImageByUrl(
+    'https://www.bdfallas.com/artista/alfredo-ruiz-ferrer/416/',
+    'https://www.bdfallas.com/static/public/fotos/18339-1741012591-3849995-gr.webp'
+  );
+  assert.equal(byThumbOnArtistPage?.year, 1973);
+  assert.equal(byThumbOnArtistPage?.commission, 'Plaza del Pilar');
+
+  // Hallucinated censo from Gemini gets automatically corrected to official censo 34
+  const parsedWithWrongCenso = parseIdentificationResponse({
+    rawText: JSON.stringify({
+      isFalla: true,
+      year: 1973,
+      artist: 'Alfredo Ruiz Ferrer',
+      commission: 'Plaza del Pilar',
+      commissionNumber: '999',
+      motto: 'PROGRÉS',
+      category: 'grande',
+      confidence: 'alta',
+      confidenceScore: 90,
+      fieldCertainty: { year: 'confirmado', artist: 'confirmado', commission: 'confirmado' },
+      summary: 'Plaza del Pilar 1973.',
+    }),
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    sources: [],
+    matchSource: 'ai_with_lens',
+  });
+  assert.equal(parsedWithWrongCenso.commissionNumber, '34');
+
+  // Merging a verified candidate from a DIFFERENT falla clears stale censo/motto/award and resolves real censo 34
+  const initialWrong = parseIdentificationResponse({
+    rawText: JSON.stringify({
+      isFalla: true,
+      year: 1971,
+      artist: 'Alfredo Ruiz Ferrer',
+      commission: 'Pie de la Cruz - D. Juan de Villarrasa',
+      commissionNumber: '29',
+      motto: 'BRUIXERIES',
+      section: '1ªA',
+      award: 'Ninot Indultat',
+      category: 'grande',
+      confidence: 'media',
+      confidenceScore: 72,
+      fieldCertainty: { year: 'probable', artist: 'confirmado', commission: 'probable' },
+      summary: 'Hipótesis inicial errónea.',
+    }),
+    providerUsed: 'gemini',
+    modelUsed: 'gemini-3.5-flash-lite',
+    searchGrounded: false,
+    sources: [],
+    matchSource: 'ai_with_lens',
+  });
+
+  const merged = mergeVerifiedCandidateIntoResult(initialWrong, {
+    id: 'cand-lens-1',
+    referenceImageUrl: 'https://www.bdfallas.com/static/public/fotos/18339-1741012591-3849995-med.webp',
+    referencePageUrl: 'https://www.bdfallas.com/falla/plaza-del-pilar/18339/',
+    referenceSourceLabel: 'BDFallas',
+    year: 1973,
+    artist: 'Alfredo Ruiz Ferrer',
+    commission: 'Plaza del Pilar',
+    commissionNumber: null,
+    motto: 'PROGRÉS',
+    category: 'grande',
+    section: 'ESPECIAL',
+    award: null,
+    summary: 'Plaza del Pilar 1973.',
+    visualClues: [],
+    visualMatchVerdict: 'same_monument',
+    visualMatchScore: 95,
+    fieldCertainty: { year: 'confirmado', artist: 'confirmado', commission: 'confirmado' },
+  });
+
+  assert.equal(merged.year, 1973);
+  assert.equal(merged.commission, 'Plaza del Pilar');
+  assert.equal(merged.commissionNumber, '34');
+  assert.equal(merged.motto, 'PROGRÉS');
+  assert.equal(merged.section, 'ESPECIAL');
+  assert.equal(merged.award, null);
 });

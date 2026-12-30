@@ -1,4 +1,4 @@
-import { crossCheckAllCatalogs } from './db.js';
+import { crossCheckAllCatalogs, getDatabaseStats, lookupOfficialCensoByCommission } from './db.js';
 import type {
   AnalysisDiagnostics,
   ArchivedFalla,
@@ -657,6 +657,20 @@ export function applyHonestyGuardrails(
   }
   result.catalogCrossCheck = catalogCrossCheck;
 
+  // 1b) Validate / resolve official JCF census number against Open Data València (`official_catalog`).
+  // Prevents LLM-hallucinated census numbers from leaking into historical or non-GPS identifications.
+  if (result.matchSource !== 'local_gps_only') {
+    const hasOfficialCatalog = getDatabaseStats().officialCount > 0;
+    if (hasOfficialCatalog) {
+      if (result.commission) {
+        const censoHit = lookupOfficialCensoByCommission(result.commission);
+        result.commissionNumber = censoHit ? String(censoHit.censoId) : null;
+      } else {
+        result.commissionNumber = null;
+      }
+    }
+  }
+
   // 2) Prevent uncorroborated overconfidence
   const hasReadableTextClue = result.visualClues.some((c) =>
     /cartel|placa|lema|texto|r[óo]tulo|inscripci[óo]n|llegible|legible|sign|plaque|inscription|schild|panneau|targa/i.test(c)
@@ -712,6 +726,7 @@ export function applyHonestyGuardrails(
       }
       if (result.fieldCertainty.commission !== 'confirmado') {
         result.commission = null;
+        result.commissionNumber = null;
         result.fieldCertainty.commission = 'desconocido';
       }
     }

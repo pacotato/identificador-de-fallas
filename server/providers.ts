@@ -9,6 +9,9 @@ import {
 import {
   crossCheckAllCatalogs,
   findReferenceGalleryByMetadata,
+  findReferenceImageByUrl,
+  getDatabaseStats,
+  lookupOfficialCensoByCommission,
   type CatalogFilteredHit,
 } from './db.js';
 import {
@@ -859,28 +862,186 @@ function metadataRichness(c: {
   return score;
 }
 
-function lensMatchesPrimaryTopic(lm: LensMatch, result: FallaIdentification): boolean {
-  const hay = normalizeRejectedKey(`${lm.title} ${lm.link} ${lm.pageSnippet ?? ''}`);
-  if (!hay) return false;
-  let hits = 0;
-  if (result.year && hay.includes(String(result.year))) hits += 2;
-  const tokens = [
-    result.commission,
-    result.artist,
-    result.motto,
-    ...(result.searchKeywords ?? []),
-  ]
-    .filter((s): s is string => Boolean(s))
-    .flatMap((s) =>
-      normalizeRejectedKey(s)
+const LENS_GENERIC_TOKENS = new Set([
+  'falla',
+  'fallas',
+  'falles',
+  'valencia',
+  'plaza',
+  'placa',
+  'calle',
+  'carrer',
+  'avenida',
+  'avinguda',
+  'municipal',
+  'ayuntamiento',
+  'ajuntament',
+  'especial',
+  'seccion',
+  'seccio',
+  'grande',
+  'infantil',
+  'artista',
+  'comision',
+  'comissio',
+  'bdfallas',
+  'cendra',
+  'digital',
+]);
+
+const ARTIST_OR_MULTI_FALLA_PAGE_RE =
+  /\/artista\/|\/artistas\/|\/tag\/|\/categoria\/|\/category\/|nos-ha-dejado|fallece|obituario|trayectoria|exposici[oó]n/i;
+
+function extractSpecificTokens(text: string | null | undefined): string[] {
+  if (!text) return [];
+  return Array.from(
+    new Set(
+      normalizeRejectedKey(text)
         .split(' ')
-        .filter((w) => w.length >= 4 && !['falla', 'fallas', 'falles', 'valencia', 'plaza', 'placa', 'municipal'].includes(w))
-    );
-  const uniqueTokens = Array.from(new Set(tokens));
-  for (const t of uniqueTokens) {
-    if (hay.includes(t)) hits += 1;
+        .filter((w) => w.length >= 4 && !LENS_GENERIC_TOKENS.has(w))
+    )
+  );
+}
+
+/**
+ * Checks whether a Google Lens match genuinely refers to the SAME specific falla (commission/motto + year)
+ * as `result`. Never returns true on artist-name overlap alone, nor when title/URL explicitly states a
+ * different year or points to an artist biography / multi-falla retrospective page.
+ */
+export function lensMatchesPrimaryTopic(lm: LensMatch, result: FallaIdentification): boolean {
+  if (ARTIST_OR_MULTI_FALLA_PAGE_RE.test(`${lm.title} ${lm.link}`)) {
+    return false;
   }
-  return hits >= 2;
+
+  const titleAndUrl = `${lm.title} ${lm.link}`;
+  const titleUrlNorm = normalizeRejectedKey(titleAndUrl);
+  const hay = normalizeRejectedKey(`${titleAndUrl} ${lm.pageSnippet ?? ''}`);
+  if (!hay) return false;
+
+  // Hard year-conflict guard: if the Lens title or URL explicitly mentions year(s) and none matches result.year, it's a different falla!
+  const titleUrlYears = Array.from(
+    titleAndUrl.matchAll(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/g),
+    (m) => Number(m[1])
+  );
+  if (result.year && titleUrlYears.length > 0 && !titleUrlYears.includes(result.year)) {
+    return false;
+  }
+
+  const commTokens = extractSpecificTokens(result.commission);
+  const isMunicipal = Boolean(
+    result.commission && /ayuntamiento|ajuntament|municipal/i.test(result.commission)
+  );
+  const commHits = commTokens.filter((t) => hay.includes(t)).length;
+  const commMatches =
+    (isMunicipal && /ayuntamiento|ajuntament|municipal/.test(hay)) ||
+    (commTokens.length === 1 && commHits === 1) ||
+    (commTokens.length >= 2 && commHits >= Math.ceil(commTokens.length * 0.5));
+
+  const mottoTokens = extractSpecificTokens(result.motto);
+  const mottoNorm = normalizeRejectedKey(result.motto);
+  const mottoMatches =
+    (mottoNorm.length >= 5 && hay.includes(mottoNorm)) ||
+    (mottoTokens.length >= 2 && mottoTokens.filter((t) => hay.includes(t)).length >= 2);
+
+  // If the URL is a single-monument dossier (e.g. bdfallas.com/falla/<slug>/...) whose slug doesn't match `result.commission`, reject!
+  const bdfSlugMatch = lm.link.match(/bdfallas\.com\/falla\/([^/]+)\/\d+/i);
+  if (bdfSlugMatch?.[1] && result.commission) {
+    const slugNorm = normalizeRejectedKey(bdfSlugMatch[1]);
+    const slugHasComm =
+      (isMunicipal && /ayuntamiento|ajuntament|municipal/.test(slugNorm)) ||
+      (commTokens.length > 0 && commTokens.some((t) => slugNorm.includes(t)));
+    if (!slugHasComm) return false;
+  }
+
+  const yearMatches = Boolean(result.year && (titleUrlNorm.includes(String(result.year)) || hay.includes(String(result.year))));
+
+  // Require commission or motto alignment — NEVER match on artist name alone!
+  if (commMatches && (!result.year || yearMatches || titleUrlYears.length === 0)) {
+    return true;
+  }
+  if (mottoMatches && (!result.year || yearMatches || titleUrlYears.length === 0)) {
+    return true;
+  }
+  return false;
+}
+
+function pageUrlContradictsCandidate(
+  pageUrl: string | null | undefined,
+  candidate: Pick<VisualCandidate, 'commission' | 'year'>
+): boolean {
+  if (!pageUrl) return false;
+  const bdfSlugMatch = pageUrl.match(/bdfallas\.com\/falla\/([^/]+)\/\d+/i);
+  if (bdfSlugMatch?.[1] && candidate.commission) {
+    const slugTokens = extractSpecificTokens(bdfSlugMatch[1]);
+    const commTokens = extractSpecificTokens(candidate.commission);
+    if (slugTokens.length > 0 && commTokens.length > 0) {
+      const overlap = slugTokens.some((t) => commTokens.includes(t));
+      if (!overlap) return true;
+    }
+  }
+  return false;
+}
+
+function resolveValidatedCenso(
+  commission: string | null | undefined,
+  fallbackCenso?: string | null
+): string | null {
+  const hasOfficialCatalog = getDatabaseStats().officialCount > 0;
+  if (!hasOfficialCatalog) return fallbackCenso ?? null;
+  if (!commission) return null;
+  const hit = lookupOfficialCensoByCommission(commission);
+  return hit ? String(hit.censoId) : null;
+}
+
+/**
+ * Merges the visually-verified winning candidate `best` into `result` WITHOUT leaking
+ * stale fields (like old `commissionNumber`, `year`, `motto`, `section`, `award`) from an
+ * incorrect Pass 1/2 hypothesis when `best` represents a different falla.
+ */
+export function mergeVerifiedCandidateIntoResult(
+  result: FallaIdentification,
+  best: VisualCandidate
+): FallaIdentification {
+  const bestCommTokens = extractSpecificTokens(best.commission);
+  const resCommTokens = extractSpecificTokens(result.commission);
+  const sameCommission =
+    !best.commission ||
+    !result.commission ||
+    normalizeRejectedKey(best.commission) === normalizeRejectedKey(result.commission) ||
+    (bestCommTokens.length > 0 &&
+      resCommTokens.length > 0 &&
+      bestCommTokens.some((t) => resCommTokens.includes(t)));
+  const sameYear = !best.year || !result.year || best.year === result.year;
+  const isSameFalla = sameCommission && sameYear;
+
+  result.year = best.year ?? (isSameFalla ? result.year : null);
+  result.yearRange = best.yearRange ?? (isSameFalla ? result.yearRange : null);
+  result.artist = best.artist ?? (isSameFalla ? result.artist : null);
+  result.commission = best.commission ?? (isSameFalla ? result.commission : null);
+  result.motto = best.motto ?? (isSameFalla ? result.motto : null);
+  result.section = best.section ?? (isSameFalla ? result.section : null);
+  result.award = best.award ?? (isSameFalla ? result.award : null);
+  result.neighborhood = best.neighborhood ?? (isSameFalla ? result.neighborhood : null);
+  result.summary = best.summary || result.summary;
+  if (!isSameFalla) {
+    result.catalogCrossCheck = null;
+  }
+
+  // Always resolve & validate official censo against `official_catalog` for the FINAL commission
+  const validatedCenso = resolveValidatedCenso(
+    result.commission,
+    best.commissionNumber ?? (isSameFalla ? result.commissionNumber : null)
+  );
+  result.commissionNumber = validatedCenso;
+  best.commissionNumber = validatedCenso;
+
+  result.fieldCertainty = {
+    year: result.year ? best.fieldCertainty.year : 'desconocido',
+    artist: result.artist ? best.fieldCertainty.artist : 'desconocido',
+    commission: result.commission ? best.fieldCertainty.commission : 'desconocido',
+  };
+
+  return result;
 }
 
 /**
@@ -899,7 +1060,40 @@ async function enrichCandidateMetadataFromPageWithGemini(params: {
   language: Language;
 }): Promise<VisualCandidate> {
   const { candidate } = params;
+
+  // 0) Instant authoritative catalog lookup by exact page_url / thumb_url (e.g. BDFallas monument ID)
+  const catalogMatch = findReferenceImageByUrl(
+    candidate.referencePageUrl,
+    candidate.referenceImageUrl
+  );
+  if (catalogMatch && (catalogMatch.year || catalogMatch.commission || catalogMatch.artist)) {
+    const mergedCommission = catalogMatch.commission ?? candidate.commission;
+    const mergedYear = catalogMatch.year ?? candidate.year;
+    const mergedArtist = catalogMatch.artist ?? candidate.artist;
+    const mergedMotto = catalogMatch.motto ?? candidate.motto;
+    const mergedSection = catalogMatch.section ?? candidate.section;
+    const censo = resolveValidatedCenso(mergedCommission, candidate.commissionNumber);
+    return {
+      ...candidate,
+      referencePageUrl: catalogMatch.pageUrl || candidate.referencePageUrl,
+      year: mergedYear,
+      artist: mergedArtist,
+      commission: mergedCommission,
+      commissionNumber: censo,
+      motto: mergedMotto,
+      category: catalogMatch.category !== 'desconocido' ? catalogMatch.category : candidate.category,
+      section: mergedSection,
+      fieldCertainty: {
+        year: mergedYear ? 'confirmado' : candidate.fieldCertainty.year,
+        artist: mergedArtist ? 'confirmado' : candidate.fieldCertainty.artist,
+        commission: mergedCommission ? 'confirmado' : candidate.fieldCertainty.commission,
+      },
+    };
+  }
+
+  const hasContradiction = pageUrlContradictsCandidate(candidate.referencePageUrl, candidate);
   const needsEnrichment =
+    hasContradiction ||
     !candidate.year ||
     !candidate.artist ||
     !candidate.commission ||
@@ -1015,29 +1209,35 @@ Return ONLY valid JSON:
           ? Number(parsed.year.trim())
           : null;
 
-    const year = parsedYear ?? candidate.year;
+    const year = parsedYear ?? (hasContradiction ? null : candidate.year);
     const artist = cleanStr(parsed.artist) ?? candidate.artist;
-    const commission = cleanStr(parsed.commission) ?? candidate.commission;
-    const motto = cleanStr(parsed.motto) ?? candidate.motto;
-    const section = cleanStr(parsed.section) ?? candidate.section;
-    const award = cleanStr(parsed.award) ?? candidate.award;
-    const neighborhood = cleanStr(parsed.neighborhood) ?? candidate.neighborhood;
+    const commission = cleanStr(parsed.commission) ?? (hasContradiction ? null : candidate.commission);
+    const motto = cleanStr(parsed.motto) ?? (hasContradiction ? null : candidate.motto);
+    const section = cleanStr(parsed.section) ?? (hasContradiction ? null : candidate.section);
+    const award = cleanStr(parsed.award) ?? (hasContradiction ? null : candidate.award);
+    const neighborhood =
+      cleanStr(parsed.neighborhood) ?? (hasContradiction ? null : candidate.neighborhood);
     const summary = cleanStr(parsed.summary) ?? candidate.summary;
+    const commissionNumber = resolveValidatedCenso(
+      commission,
+      hasContradiction ? null : candidate.commissionNumber
+    );
 
     const enriched: VisualCandidate = {
       ...candidate,
       year,
       artist,
       commission,
+      commissionNumber,
       motto,
       section,
       award,
       neighborhood,
       summary,
       fieldCertainty: {
-        year: year ? 'confirmado' : candidate.fieldCertainty.year,
-        artist: artist ? 'confirmado' : candidate.fieldCertainty.artist,
-        commission: commission ? 'confirmado' : candidate.fieldCertainty.commission,
+        year: year ? 'confirmado' : 'desconocido',
+        artist: artist ? 'confirmado' : 'desconocido',
+        commission: commission ? 'confirmado' : 'desconocido',
       },
     };
 
@@ -1329,8 +1529,51 @@ export async function verifyAndAttachVisualCandidates(params: {
     ) {
       continue;
     }
+
+    // Check if our authoritative local catalog already has this exact photo/monument URL (e.g. BDFallas ID!)
+    const dbByUrl = findReferenceImageByUrl(lm.link, lm.thumbnail);
+    if (dbByUrl && (dbByUrl.commission || dbByUrl.year || dbByUrl.artist)) {
+      const validatedCenso = resolveValidatedCenso(dbByUrl.commission, null);
+      pushDraft({
+        id: `cand-lens-${drafts.length}`,
+        isPrimary: false,
+        belongsToPrimary: false,
+        year: dbByUrl.year,
+        yearRange: null,
+        artist: dbByUrl.artist,
+        commission: dbByUrl.commission,
+        commissionNumber: validatedCenso,
+        motto: dbByUrl.motto,
+        category: dbByUrl.category !== 'desconocido' ? dbByUrl.category : result.category,
+        section: dbByUrl.section,
+        award: null,
+        neighborhood: null,
+        summary: lm.pageSnippet?.slice(0, 260) || dbByUrl.title,
+        visualClues: result.visualClues,
+        fieldCertainty: {
+          year: dbByUrl.year ? 'confirmado' : 'desconocido',
+          artist: dbByUrl.artist ? 'confirmado' : 'desconocido',
+          commission: dbByUrl.commission ? 'confirmado' : 'desconocido',
+        },
+        presetImageUrl: lm.thumbnail,
+        presetPageUrl: dbByUrl.pageUrl || lm.link,
+        presetSourceLabel: lm.source || dbByUrl.source,
+      });
+      continue;
+    }
+
     const matchesPrimary = lensMatchesPrimaryTopic(lm, result);
-    const yrMatch = `${lm.title} ${lm.pageSnippet ?? ''}`.match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/);
+    const isArtistOrMultiPage = ARTIST_OR_MULTI_FALLA_PAGE_RE.test(`${lm.title} ${lm.link}`);
+    const titleYrMatch = `${lm.title} ${lm.link}`.match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/);
+    const snippetYrMatch = !isArtistOrMultiPage
+      ? (lm.pageSnippet ?? '').match(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/)
+      : null;
+    const yrMatch = titleYrMatch ?? snippetYrMatch;
+    const draftCommission = matchesPrimary && result.commission
+      ? result.commission
+      : isArtistOrMultiPage
+        ? null
+        : lm.title.slice(0, 90);
     pushDraft({
       id: `cand-lens-${drafts.length}`,
       isPrimary: false,
@@ -1338,8 +1581,8 @@ export async function verifyAndAttachVisualCandidates(params: {
       year: matchesPrimary && result.year ? result.year : yrMatch ? Number(yrMatch[1]) : null,
       yearRange: matchesPrimary ? result.yearRange : null,
       artist: matchesPrimary ? result.artist : null,
-      commission: matchesPrimary && result.commission ? result.commission : lm.title.slice(0, 90),
-      commissionNumber: matchesPrimary ? result.commissionNumber : null,
+      commission: draftCommission,
+      commissionNumber: resolveValidatedCenso(draftCommission, null),
       motto: matchesPrimary ? result.motto : null,
       category: /infantil/i.test(lm.title) ? 'infantil' : result.category,
       section: matchesPrimary ? result.section : null,
@@ -1352,7 +1595,7 @@ export async function verifyAndAttachVisualCandidates(params: {
         : {
             year: yrMatch ? 'probable' : 'desconocido',
             artist: 'desconocido',
-            commission: 'probable',
+            commission: draftCommission ? 'probable' : 'desconocido',
           },
       presetImageUrl: lm.thumbnail,
       presetPageUrl: lm.link,
@@ -1715,25 +1958,16 @@ export async function verifyAndAttachVisualCandidates(params: {
       best.verifiedGallery = gal;
     }
 
+    // Ensure every candidate carries a validated official censo number (never stale/hallucinated!)
+    for (const c of enrichedCandidates) {
+      c.commissionNumber = resolveValidatedCenso(c.commission, c.commissionNumber);
+    }
+
     result.visualCandidates = enrichedCandidates;
     result.requiresVisualConfirmation = true;
 
-    // Sync top-level fields with the best visually-verified & enriched candidate (never erasing valid fields with null!)
-    result.year = best.year ?? result.year;
-    result.yearRange = best.yearRange ?? result.yearRange;
-    result.artist = best.artist ?? result.artist;
-    result.commission = best.commission ?? result.commission;
-    result.commissionNumber = best.commissionNumber ?? result.commissionNumber;
-    result.motto = best.motto ?? result.motto;
-    result.section = best.section ?? result.section;
-    result.award = best.award ?? result.award;
-    result.neighborhood = best.neighborhood ?? result.neighborhood;
-    result.summary = best.summary || result.summary;
-    result.fieldCertainty = {
-      year: result.year ? best.fieldCertainty.year : 'desconocido',
-      artist: result.artist ? best.fieldCertainty.artist : 'desconocido',
-      commission: result.commission ? best.fieldCertainty.commission : 'desconocido',
-    };
+    // Sync top-level fields with the best visually-verified & enriched candidate without carrying over stale fields!
+    mergeVerifiedCandidateIntoResult(result, best);
 
     // Re-filter related links against the FINAL enriched metadata so unrelated pages never leak through
     if (params.allLensMatches.length > 0) {

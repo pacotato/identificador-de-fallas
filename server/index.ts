@@ -41,6 +41,7 @@ import {
   listArchivedFallas,
   listReferenceImages,
   loadSeedSnapshotIfEmptyAsync,
+  lookupOfficialCensoByCommission,
   parseUserHintFilters,
   recordCommunityConfirmation,
   recordCommunityRejection,
@@ -259,11 +260,14 @@ function buildLocalArchiveIdentification(
 ): FallaIdentification {
   const similarity = match.similarity ?? 92;
   const copy = localMatchText(language);
+  const primaryCenso = lookupOfficialCensoByCommission(match.commission);
+
   return {
     isFalla: true,
     year: match.year,
     artist: match.artist,
     commission: match.commission,
+    commissionNumber: primaryCenso ? String(primaryCenso.censoId) : null,
     motto: match.motto,
     category: match.category,
     section: match.section,
@@ -343,11 +347,14 @@ function buildReferenceCatalogIdentification(
                                           ? 'Álbumes Fotos Fallas Bayarri'
                                           : 'Wikimedia Commons';
 
+  const primaryCenso = lookupOfficialCensoByCommission(match.commission);
+
   return {
     isFalla: true,
     year: match.year,
     artist: match.artist,
     commission: match.commission,
+    commissionNumber: primaryCenso ? String(primaryCenso.censoId) : null,
     motto: match.motto,
     category: match.category,
     section: match.section,
@@ -366,6 +373,10 @@ function buildReferenceCatalogIdentification(
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
+      commissionNumber: (() => {
+        const hit = lookupOfficialCensoByCommission(m.commission);
+        return hit ? String(hit.censoId) : null;
+      })(),
       motto: m.motto,
       reason: copy.refAlt(m.similarity, m.source),
     })),
@@ -419,6 +430,10 @@ function buildReferenceCatalogIdentification(
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
+      commissionNumber: (() => {
+        const hit = lookupOfficialCensoByCommission(m.commission);
+        return hit ? String(hit.censoId) : null;
+      })(),
       motto: m.motto,
       category: m.category,
       section: m.section,
@@ -570,6 +585,7 @@ interface ExactCacheEntry {
 }
 const EXACT_IMAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const EXACT_IMAGE_CACHE_MAX = 250;
+const EXACT_IMAGE_CACHE_VERSION = 'v2';
 const exactImageCache = new Map<string, ExactCacheEntry>();
 
 function buildExactImageCacheKey(params: {
@@ -1845,7 +1861,7 @@ app.post('/api/identify', async (req, res) => {
       let cached = getCachedExactResult(exactCacheKey);
       if (!cached && isTursoConfigured()) {
         try {
-          const rawTurso = await getTursoKv(`cache:${exactCacheKey}`);
+          const rawTurso = await getTursoKv(`cache:${EXACT_IMAGE_CACHE_VERSION}:${exactCacheKey}`);
           if (rawTurso) {
             const parsed = JSON.parse(rawTurso) as ExactCacheEntry;
             if (parsed?.result && Date.now() < parsed.expiresAt) {
@@ -2543,7 +2559,7 @@ app.post('/api/identify', async (req, res) => {
             expiresAt: Date.now() + EXACT_IMAGE_CACHE_TTL_MS,
           });
           if (payload.length < 180_000) {
-            void setTursoKv(`cache:${exactCacheKey}`, payload);
+            void setTursoKv(`cache:${EXACT_IMAGE_CACHE_VERSION}:${exactCacheKey}`, payload);
           }
         } catch {
           // Non-fatal

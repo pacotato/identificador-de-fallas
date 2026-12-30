@@ -1184,9 +1184,62 @@ function normalizeForCompare(str: string): string {
     .trim();
 }
 
+const COMMISSION_GENERIC_TOKENS = new Set([
+  'falla',
+  'fallas',
+  'falles',
+  'valencia',
+  'plaza',
+  'placa',
+  'calle',
+  'carrer',
+  'avenida',
+  'avinguda',
+  'avda',
+  'av',
+  'gran',
+  'via',
+  'camino',
+  'cami',
+  'barrio',
+  'barri',
+  'don',
+  'dona',
+  'del',
+  'els',
+  'les',
+  'los',
+  'las',
+  'por',
+  'con',
+  'sin',
+]);
+
+function extractCommissionCoreTokens(name: string): string[] {
+  const folded = foldForSearch(name);
+  if (!folded) return [];
+  return Array.from(
+    new Set(
+      folded
+        .split(' ')
+        .filter((w) => w.length >= 3 && !COMMISSION_GENERIC_TOKENS.has(w))
+    )
+  );
+}
+
+function tokenMatchesListBilingual(token: string, list: string[]): boolean {
+  const variants = expandBilingualTokenVariants(token);
+  return list.some((other) => {
+    if (variants.includes(other)) return true;
+    const otherVars = expandBilingualTokenVariants(other);
+    return variants.some((v) => otherVars.includes(v));
+  });
+}
+
 function commissionMatchesTarget(candidate: string, target: string): number {
   const rowNorm = normalizeForCompare(candidate);
   const targetNorm = normalizeForCompare(target);
+  if (!rowNorm || !targetNorm) return 0;
   if (rowNorm === targetNorm) return 100;
   if (
     (rowNorm.includes('ayuntamiento') || rowNorm.includes('ajuntament') || rowNorm.includes('municipal')) &&
@@ -1194,13 +1247,194 @@ function commissionMatchesTarget(candidate: string, target: string): number {
   ) {
     return 95;
   }
-  const tokens = targetNorm.split(' ').filter((w) => w.length >= 4);
-  if (tokens.length === 0) return 0;
-  let overlap = 0;
-  for (const tok of tokens) {
-    if (rowNorm.includes(tok)) overlap++;
+  const targetCore = extractCommissionCoreTokens(target);
+  const rowCore = extractCommissionCoreTokens(candidate);
+  if (targetCore.length === 0 || rowCore.length === 0) return 0;
+
+  let targetHits = 0;
+  for (const tok of targetCore) {
+    if (tokenMatchesListBilingual(tok, rowCore)) targetHits++;
   }
-  return Math.round((overlap / tokens.length) * 90);
+  let rowHits = 0;
+  for (const tok of rowCore) {
+    if (tokenMatchesListBilingual(tok, targetCore)) rowHits++;
+  }
+  const precision = rowHits / rowCore.length;
+  const recall = targetHits / targetCore.length;
+  if (precision === 0 || recall === 0) return 0;
+  const f1 = (2 * precision * recall) / (precision + recall);
+  return Math.round(f1 * 96);
+}
+
+/**
+ * Looks up the official JCF census number (`censo_id`) in `official_catalog` for a given
+ * commission name (bilingual Spanish/Valencian, accent-insensitive, strict bidirectional match).
+ * Returns null if the name is ambiguous or does not confidently match any official commission.
+ */
+export function lookupOfficialCensoByCommission(
+  commission: string | null | undefined
+): { censoId: number; commission: string } | null {
+  if (!commission || !commission.trim()) return null;
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT censo_id, commission
+       FROM official_catalog
+       WHERE censo_id IS NOT NULL AND commission IS NOT NULL`
+    )
+    .all() as Array<{ censo_id: number; commission: string }>;
+
+  if (rows.length === 0) return null;
+
+  let best: { censoId: number; commission: string; score: number } | null = null;
+  let secondScore = 0;
+
+  for (const row of rows) {
+    const score = commissionMatchesTarget(row.commission, commission);
+    if (!best || score > best.score) {
+      if (best && best.censoId !== row.censo_id) {
+        secondScore = Math.max(secondScore, best.score);
+      }
+      best = { censoId: row.censo_id, commission: row.commission, score };
+    } else if (row.censo_id !== best.censoId && score > secondScore) {
+      secondScore = score;
+    }
+  }
+
+  if (!best || best.score < 78) return null;
+  // Refuse ambiguous ties between two different commissions
+  if (secondScore >= best.score - 4 && best.score < 95) return null;
+  return { censoId: best.censoId, commission: best.commission };
+}
+
+function normalizeUrlForCatalogLookup(rawUrl: string): string {
+  return rawUrl
+    .trim()
+    .replace(/^http:\/\//i, 'https://')
+    .replace(/#.*$/, '')
+    .replace(/\?.*$/, '')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+}
+
+/**
+ * Looks up an authoritative catalog record in `reference_images` by exact `page_url` or `thumb_url`
+ * (normalizing http/https, trailing slashes, and BDFallas `-gr.webp` / `-med.webp` variants).
+ */
+export function findReferenceImageByUrl(
+  pageUrl?: string | null,
+  thumbUrl?: string | null
+): ReferenceImageRecord | null {
+  const db = getDb();
+  const tryPageUrls: string[] = [];
+  if (pageUrl && pageUrl.trim()) {
+    const clean = pageUrl.trim().replace(/#.*$/, '').replace(/\?.*$/, '');
+    const httpsNoSlash = clean.replace(/^http:\/\//i, 'https://').replace(/\/+$/, '');
+    tryPageUrls.push(clean, httpsNoSlash, `${httpsNoSlash}/`, httpsNoSlash.replace(/^https:\/\//i, 'http://'));
+  }
+
+  const tryThumbUrls: string[] = [];
+  if (thumbUrl && thumbUrl.trim()) {
+    const clean = thumbUrl.trim().replace(/#.*$/, '');
+    const httpsUrl = clean.replace(/^http:\/\//i, 'https://');
+    tryThumbUrls.push(clean, httpsUrl);
+    if (/-gr\.webp$/i.test(httpsUrl)) {
+      tryThumbUrls.push(httpsUrl.replace(/-gr\.webp$/i, '-med.webp'));
+    } else if (/-med\.webp$/i.test(httpsUrl)) {
+      tryThumbUrls.push(httpsUrl.replace(/-med\.webp$/i, '-gr.webp'));
+    }
+  }
+
+  type RefLookupRow = {
+    id: string;
+    source: ReferenceSource;
+    title: string;
+    year: number | null;
+    commission: string | null;
+    artist: string | null;
+    motto: string | null;
+    category: FallaCategory;
+    section: string | null;
+    page_url: string;
+    thumb_url: string;
+    lat: number | null;
+    lng: number | null;
+  };
+
+  const mapRow = (r: RefLookupRow): ReferenceImageRecord => ({
+    id: r.id,
+    source: r.source,
+    title: r.title,
+    year: r.year,
+    commission: r.commission,
+    artist: r.artist,
+    motto: r.motto,
+    category: r.category,
+    section: r.section,
+    pageUrl: r.page_url,
+    thumbUrl: r.thumb_url,
+    lat: r.lat,
+    lng: r.lng,
+  });
+
+  // 1) Exact thumb_url match first (most specific — identifies the exact photo!)
+  for (const u of Array.from(new Set(tryThumbUrls))) {
+    const row = db
+      .prepare(
+        `SELECT id, source, title, year, commission, artist, motto, category, section,
+                page_url, thumb_url, lat, lng
+         FROM reference_images
+         WHERE thumb_url = ?
+         LIMIT 1`
+      )
+      .get(u) as RefLookupRow | undefined;
+    if (row && (row.commission || row.year || row.artist)) {
+      return mapRow(row);
+    }
+  }
+
+  // 2) Exact page_url match (ONLY for single-monument dossier pages like bdfallas.com/falla/...!)
+  const isSingleMonumentPage =
+    Boolean(pageUrl && /bdfallas\.com\/falla\/[^/]+\/\d+\/?/i.test(pageUrl));
+  if (isSingleMonumentPage) {
+    for (const u of Array.from(new Set(tryPageUrls))) {
+      const row = db
+        .prepare(
+          `SELECT id, source, title, year, commission, artist, motto, category, section,
+                  page_url, thumb_url, lat, lng
+           FROM reference_images
+           WHERE page_url = ?
+           LIMIT 1`
+        )
+        .get(u) as RefLookupRow | undefined;
+      if (row && (row.commission || row.year || row.artist)) {
+        return mapRow(row);
+      }
+    }
+  }
+
+  // 3) Fallback normalized BDFallas monument ID lookup from thumb_url (`/fotos/<monId>-...`)
+  if (thumbUrl) {
+    const bdfPhotoIdMatch = normalizeUrlForCatalogLookup(thumbUrl).match(
+      /bdfallas\.com\/static\/public\/fotos\/(\d+)-/
+    );
+    if (bdfPhotoIdMatch?.[1]) {
+      const row = db
+        .prepare(
+          `SELECT id, source, title, year, commission, artist, motto, category, section,
+                  page_url, thumb_url, lat, lng
+           FROM reference_images
+           WHERE id = ?
+           LIMIT 1`
+        )
+        .get(`bdf-${bdfPhotoIdMatch[1]}`) as RefLookupRow | undefined;
+      if (row && (row.commission || row.year || row.artist)) {
+        return mapRow(row);
+      }
+    }
+  }
+
+  return null;
 }
 
 function artistNamesMatch(a: string, b: string): boolean {

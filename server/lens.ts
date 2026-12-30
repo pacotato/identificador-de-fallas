@@ -330,36 +330,91 @@ function extractOgImage(html: string, baseUrl: string): string | null {
   return null;
 }
 
-function extractReadableSnippet(html: string): string | null {
-  const parts: string[] = [];
+const SITE_CHROME_HEADER_RE =
+  /\b(?:site-header|main-header|page-header-nav|masthead|navbar|topbar|global-header)\b|role=["']banner["']|data-site-header/i;
 
-  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  if (titleMatch?.[1]) {
-    const t = decodeHtmlEntities(titleMatch[1].replace(/<[^>]+>/g, ' '));
-    if (t.length > 4) parts.push(t);
-  }
+const RELATED_SECTION_RE =
+  /\b(?:monument-context|related-posts|related-articles|related-works|jp-relatedposts|otras-obras)\b|aria-label=["'][^"']*obras relacionadas[^"']*["']/i;
 
-  const metaRegex =
-    /<meta[^>]+(?:name|property)=["'](?:description|og:title|og:description)["'][^>]*content=["']([^"']+)["'][^>]*>/gi;
-  const metaRegexRev =
-    /<meta[^>]+content=["']([^"']+)["'][^>]*(?:name|property)=["'](?:description|og:title|og:description)["'][^>]*>/gi;
+/**
+ * Removes balanced HTML blocks matching `openTagTest` (handles nested tags of the same name,
+ * e.g. `<section class="monument-context">...<section>...</section>...</section>`).
+ */
+function removeBalancedBlocks(
+  html: string,
+  tagName: string,
+  openTagTest: (openTag: string) => boolean
+): string {
+  const tokenRe = new RegExp(`<(\\/)?${tagName}\\b[^>]*>`, 'gi');
+  let out = '';
+  let lastIdx = 0;
+  let skipping = false;
+  let depth = 0;
+  let m: RegExpExecArray | null;
 
-  const seen = new Set<string>();
-  for (const re of [metaRegex, metaRegexRev]) {
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(html)) !== null) {
-      const val = decodeHtmlEntities(m[1]);
-      if (val.length > 15 && !seen.has(val.toLowerCase())) {
-        seen.add(val.toLowerCase());
-        parts.push(val);
+  while ((m = tokenRe.exec(html)) !== null) {
+    const isClosing = Boolean(m[1]);
+    if (!skipping) {
+      if (!isClosing && openTagTest(m[0])) {
+        out += html.slice(lastIdx, m.index) + ' ';
+        skipping = true;
+        depth = 1;
+      }
+    } else {
+      if (!isClosing) {
+        depth++;
+      } else {
+        depth--;
+        if (depth <= 0) {
+          skipping = false;
+          lastIdx = m.index + m[0].length;
+        }
       }
     }
   }
+  if (!skipping) {
+    out += html.slice(lastIdx);
+  }
+  return out;
+}
 
-  // Also inspect JSON-LD descriptions/names (critical for RTVE Play / archive SPAs)
+/**
+ * Extracts the main article/dossier HTML while preserving content `<header>` elements
+ * (such as BDFallas's `<header class="monument-dossier-hero">`) and excluding site chrome
+ * (`<header class="site-header">`, `<nav>`, `<footer>`, `<aside>`) and related-works grids.
+ */
+function extractPrimaryHtmlBody(html: string): string {
+  const articleMatch = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i);
+  const mainMatch = !articleMatch ? html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i) : null;
+  let scope = articleMatch?.[1] ?? mainMatch?.[1] ?? html;
+
+  scope = scope
+    .replace(/<(script|style|noscript|svg|nav|footer|aside|form)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+
+  // Only strip site-level navigation headers, NEVER dossier/article `<header>` blocks!
+  scope = removeBalancedBlocks(scope, 'header', (openTag) => SITE_CHROME_HEADER_RE.test(openTag));
+  // Strip "Obras relacionadas" / "Otras obras del artista" grids so they never pollute metadata or gallery
+  scope = removeBalancedBlocks(scope, 'section', (openTag) => RELATED_SECTION_RE.test(openTag));
+
+  return scope;
+}
+
+function extractJsonLdSummaryParts(html: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (val: string) => {
+    const clean = decodeHtmlEntities(val).trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean.slice(0, 240));
+  };
+
   const ldRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let ldMatch: RegExpExecArray | null;
-  while ((ldMatch = ldRegex.exec(html)) !== null && parts.length < 6) {
+  while ((ldMatch = ldRegex.exec(html)) !== null && out.length < 8) {
     try {
       const rawJson = ldMatch[1].trim();
       if (!rawJson) continue;
@@ -370,14 +425,44 @@ function extractReadableSnippet(html: string): string | null {
           ? (parsed['@graph'] as Array<Record<string, unknown>>)
           : [parsed];
       for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const itemType = String(item['@type'] ?? '');
+        if (/VisualArtwork|Sculpture|CreativeWork|Article|NewsArticle/i.test(itemType)) {
+          const name = typeof item.name === 'string' ? decodeHtmlEntities(item.name).trim() : '';
+          const dateCreated =
+            typeof item.dateCreated === 'string' || typeof item.dateCreated === 'number'
+              ? String(item.dateCreated).trim()
+              : '';
+          const creatorObj = item.creator as { name?: unknown } | string | undefined;
+          const authorObj = item.author as { name?: unknown } | string | undefined;
+          const creatorName =
+            typeof creatorObj === 'string'
+              ? decodeHtmlEntities(creatorObj).trim()
+              : typeof creatorObj?.name === 'string'
+                ? decodeHtmlEntities(creatorObj.name).trim()
+                : typeof authorObj === 'string'
+                  ? decodeHtmlEntities(authorObj).trim()
+                  : typeof authorObj?.name === 'string'
+                    ? decodeHtmlEntities(authorObj.name).trim()
+                    : '';
+          const desc =
+            typeof item.description === 'string' ? decodeHtmlEntities(item.description).trim() : '';
+          const structured = [
+            name ? `Obra/Comisión: ${name}` : '',
+            dateCreated ? `Año: ${dateCreated}` : '',
+            creatorName ? `Artista: ${creatorName}` : '',
+            desc && !/^ficha de la falla\b/i.test(desc) ? `Lema/Descripción: ${desc}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          if (structured.length >= 8) add(structured);
+        }
+
         for (const key of ['headline', 'name', 'description', 'uploadDate', 'datePublished']) {
           const val = item?.[key];
           if (typeof val === 'string') {
             const clean = decodeHtmlEntities(val).trim();
-            if (clean.length >= 8 && !seen.has(clean.toLowerCase())) {
-              seen.add(clean.toLowerCase());
-              parts.push(clean.slice(0, 240));
-            }
+            if (clean.length >= 8) add(clean);
           }
         }
       }
@@ -385,18 +470,65 @@ function extractReadableSnippet(html: string): string | null {
       // Ignore malformed JSON-LD blocks
     }
   }
+  return out;
+}
 
-  const cleaned = html
-    .replace(/<(script|style|noscript|svg|nav|header|footer)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ');
+export function extractReadableSnippet(html: string): string | null {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  const addPart = (val: string) => {
+    const clean = val.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    parts.push(clean);
+  };
+
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (titleMatch?.[1]) {
+    const t = decodeHtmlEntities(titleMatch[1].replace(/<[^>]+>/g, ' '));
+    if (t.length > 4) addPart(t);
+  }
+
+  for (const ldPart of extractJsonLdSummaryParts(html).slice(0, 3)) {
+    addPart(ldPart);
+  }
+
+  const metaRegex =
+    /<meta[^>]+(?:name|property)=["'](?:description|og:title|og:description)["'][^>]*content=["']([^"']+)["'][^>]*>/gi;
+  const metaRegexRev =
+    /<meta[^>]+content=["']([^"']+)["'][^>]*(?:name|property)=["'](?:description|og:title|og:description)["'][^>]*>/gi;
+
+  for (const re of [metaRegex, metaRegexRev]) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(html)) !== null) {
+      const val = decodeHtmlEntities(m[1]);
+      if (val.length > 15) addPart(val);
+    }
+  }
+
+  const cleaned = extractPrimaryHtmlBody(html);
 
   const h1Match = cleaned.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
   if (h1Match?.[1]) {
     const h1 = decodeHtmlEntities(h1Match[1].replace(/<[^>]+>/g, ' '));
-    if (h1.length > 4 && !seen.has(h1.toLowerCase())) {
-      seen.add(h1.toLowerCase());
-      parts.push(h1);
+    if (h1.length > 4) addPart(h1);
+  }
+
+  // Extract structured definition lists (<dt>Label</dt><dd>Value</dd>) used by archive dossiers (e.g. BDFallas)
+  const dlPairs: string[] = [];
+  const dtddRe = /<dt[^>]*>([\s\S]*?)<\/dt>\s*<dd[^>]*>([\s\S]*?)<\/dd>/gi;
+  let dm: RegExpExecArray | null;
+  while ((dm = dtddRe.exec(cleaned)) !== null && dlPairs.length < 8) {
+    const k = decodeHtmlEntities(dm[1].replace(/<[^>]+>/g, ' '));
+    const v = decodeHtmlEntities(dm[2].replace(/<[^>]+>/g, ' '));
+    if (k && v && k.length <= 40 && v.length <= 120) {
+      dlPairs.push(`${k}: ${v}`);
     }
+  }
+  if (dlPairs.length > 0) {
+    addPart(dlPairs.join(' · '));
   }
 
   const paragraphs: string[] = [];
@@ -409,7 +541,7 @@ function extractReadableSnippet(html: string): string | null {
     }
   }
   if (paragraphs.length > 0) {
-    parts.push(paragraphs.join(' '));
+    addPart(paragraphs.join(' '));
   }
 
   const combined = parts.join(' | ').trim();
@@ -1261,10 +1393,8 @@ export function extractPhotosFromArticleHtml(
     pushCandidate(ogImg, ogImg);
   }
 
-  // Strip nav/header/footer/aside/scripts so we only extract images from the article content
-  const bodyHtml = html
-    .replace(/<(script|style|noscript|svg|nav|header|footer|aside)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ');
+  // Extract only the primary article/dossier HTML (keeps dossier `<header>`, drops site chrome & related-works grids)
+  const bodyHtml = extractPrimaryHtmlBody(html);
 
   // 2) Linked full-size photos (<a href="...jpg"><img src="..."></a>) — very common on Fallas blogs!
   const linkedImgRe =
@@ -1598,6 +1728,27 @@ export async function findGalleryPhotosForFalla(params: {
   return photos;
 }
 
+export function extractFullArticleTextFromHtml(html: string): string | null {
+  const blocks: string[] = [];
+  const titleM = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (titleM?.[1]) {
+    const t = decodeHtmlEntities(titleM[1].replace(/<[^>]+>/g, ' '));
+    if (t.length > 3) blocks.push(`TITLE: ${t}`);
+  }
+
+  const ldParts = extractJsonLdSummaryParts(html);
+  if (ldParts.length > 0) {
+    blocks.push(`METADATA: ${ldParts.slice(0, 3).join(' | ')}`);
+  }
+
+  const primaryBody = extractPrimaryHtmlBody(html);
+  const plain = decodeHtmlEntities(primaryBody.replace(/<[^>]+>/g, ' '));
+  if (plain.length > 20) blocks.push(plain);
+
+  const combined = blocks.join('\n').trim();
+  return combined ? combined.slice(0, 5500) : null;
+}
+
 export async function fetchFullArticleText(pageUrl: string): Promise<string | null> {
   if (!isSafePublicImageUrl(pageUrl)) return null;
   if (/\.(jpe?g|png|webp|pdf|zip|mp4)(\?|$)/i.test(pageUrl)) return null;
@@ -1615,24 +1766,7 @@ export async function fetchFullArticleText(pageUrl: string): Promise<string | nu
     if (!ct.includes('text/html') && !ct.includes('xhtml')) return null;
 
     const html = (await res.text()).slice(0, 220_000);
-    const cleaned = html
-      .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-      .replace(/<!--[\s\S]*?-->/g, ' ');
-
-    const blocks: string[] = [];
-    const titleM = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    if (titleM?.[1]) {
-      const t = decodeHtmlEntities(titleM[1].replace(/<[^>]+>/g, ' '));
-      if (t.length > 3) blocks.push(`TITLE: ${t}`);
-    }
-
-    const articleMatch = cleaned.match(/<(?:article|main)[^>]*>([\s\S]*?)<\/(?:article|main)>/i);
-    const scope = articleMatch?.[1] ?? cleaned;
-    const plain = decodeHtmlEntities(scope.replace(/<[^>]+>/g, ' '));
-    if (plain.length > 20) blocks.push(plain);
-
-    const combined = blocks.join('\n').trim();
-    return combined ? combined.slice(0, 5500) : null;
+    return extractFullArticleTextFromHtml(html);
   } catch {
     return null;
   }

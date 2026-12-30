@@ -440,18 +440,33 @@ export function App() {
 
     setResult((prev) => {
       if (!prev) return prev;
+      const normKey = (s: string | null | undefined) =>
+        (s ?? '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
+      const sameComm =
+        !candidate.commission ||
+        !prev.commission ||
+        normKey(candidate.commission) === normKey(prev.commission);
+      const sameYear = !candidate.year || !prev.year || candidate.year === prev.year;
+      const isSameFalla = sameComm && sameYear;
+
       const updated: FallaIdentification = {
         ...prev,
-        year: candidate.year ?? prev.year,
-        yearRange: candidate.yearRange ?? prev.yearRange,
-        artist: candidate.artist ?? prev.artist,
-        commission: candidate.commission ?? prev.commission,
-        commissionNumber: candidate.commissionNumber ?? prev.commissionNumber,
-        motto: candidate.motto ?? prev.motto,
+        year: candidate.year ?? (isSameFalla ? prev.year : null),
+        yearRange: candidate.yearRange ?? (isSameFalla ? prev.yearRange : null),
+        artist: candidate.artist ?? (isSameFalla ? prev.artist : null),
+        commission: candidate.commission ?? (isSameFalla ? prev.commission : null),
+        commissionNumber: candidate.commissionNumber ?? (sameComm ? prev.commissionNumber : null),
+        motto: candidate.motto ?? (isSameFalla ? prev.motto : null),
         category: candidate.category,
-        section: candidate.section ?? prev.section,
-        award: candidate.award ?? prev.award,
-        neighborhood: candidate.neighborhood ?? prev.neighborhood,
+        section: candidate.section ?? (isSameFalla ? prev.section : null),
+        award: candidate.award ?? (isSameFalla ? prev.award : null),
+        neighborhood: candidate.neighborhood ?? (isSameFalla ? prev.neighborhood : null),
+        catalogCrossCheck: isSameFalla ? prev.catalogCrossCheck : null,
         summary: candidate.summary || prev.summary,
         visualClues: candidate.visualClues.length > 0 ? candidate.visualClues : prev.visualClues,
         fieldCertainty: candidate.fieldCertainty,
