@@ -60,7 +60,9 @@ function selectPriorityCandidates(existingIds: Set<string>, limit: number): Turs
     )
     .all() as unknown as CandidateRow[];
 
-  // Deduplicate so we cover MANY distinct monuments first (at most 2 angles per commission+year+category in early batches)
+  // Deduplicate so we cover MANY distinct monuments first:
+  // Up to 3 real angles for Municipal / Sección Especial, and up to VECTOR_ANGLES_PER_FALLA (default 2) for others.
+  const defaultMaxAngles = Math.max(1, Math.min(4, Number(process.env.VECTOR_ANGLES_PER_FALLA) || 2));
   const perFallaCount = new Map<string, number>();
   const primaryPass: TursoVectorRecord[] = [];
   const secondaryPass: TursoVectorRecord[] = [];
@@ -81,9 +83,18 @@ function selectPriorityCandidates(existingIds: Set<string>, limit: number): Turs
       thumbUrl: r.thumb_url,
     };
 
+    const metaText = `${r.commission ?? ''} ${r.section ?? ''} ${r.title}`.toLowerCase();
+    const isIconic =
+      metaText.includes('ayuntamiento') ||
+      metaText.includes('ajuntament') ||
+      metaText.includes('municipal') ||
+      metaText.includes('especial') ||
+      r.source === 'fallasdeespecial';
+    const maxAngles = isIconic ? Math.max(3, defaultMaxAngles) : defaultMaxAngles;
+
     const key = `${r.year ?? 'x'}|${(r.commission ?? r.title).toLowerCase().slice(0, 40)}|${r.category}`;
     const seen = perFallaCount.get(key) ?? 0;
-    if (seen < 2) {
+    if (seen < maxAngles) {
       perFallaCount.set(key, seen + 1);
       primaryPass.push(rec);
     } else {
@@ -163,14 +174,19 @@ async function run(): Promise<void> {
       if (!vec) {
         failedEmbed++;
         consecutiveEmbedFails++;
-        if (consecutiveEmbedFails >= 8) {
+        if (consecutiveEmbedFails >= 12) {
           console.warn(
             `[vectorize] Stopping gracefully after ${consecutiveEmbedFails} consecutive embedding failures (likely free-tier RPM/RPD quota).`
           );
           stoppedEarly = true;
           break;
         }
-        await new Promise((r) => setTimeout(r, 1500));
+        // Smart cooldown on RPM bursts before trying again
+        const waitMs = consecutiveEmbedFails >= 3 ? 15000 : 2000;
+        if (consecutiveEmbedFails === 3) {
+          console.warn(`[vectorize] Hit ${consecutiveEmbedFails} consecutive errors — cooling down ${waitMs / 1000}s...`);
+        }
+        await new Promise((r) => setTimeout(r, waitMs));
         continue;
       }
 

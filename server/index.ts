@@ -1755,13 +1755,15 @@ app.post('/api/identify', async (req, res) => {
         ...(result.motto ? [result.motto] : []),
       ].filter((k) => k.trim().length >= 3);
 
-      const effectiveYearMin = hintFilters.yearMin ?? (ocrYear ? ocrYear : null);
-      const effectiveYearMax = hintFilters.yearMax ?? (ocrYear ? ocrYear : null);
+      // Only apply HARD year filtering from explicit user hints — an OCR year painted on a sculpture
+      // might be a historical commemoration (e.g. "1992" on a 2024 monument), so keep it as a soft keyword!
+      const effectiveYearMin = hintFilters.yearMin;
+      const effectiveYearMax = hintFilters.yearMax;
       const effectiveCategory =
         hintFilters.category ?? (result.category !== 'desconocido' ? result.category : null);
 
       let catalogKeywordHits: CatalogFilteredHit[] = [];
-      if (keywords.length > 0 || effectiveYearMin !== null) {
+      if (keywords.length > 0 || effectiveYearMin !== null || ocrYear !== null) {
         catalogKeywordHits = searchCatalogByFilters({
           keywords,
           yearMin: effectiveYearMin,

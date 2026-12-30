@@ -1320,8 +1320,10 @@ export async function verifyAndAttachVisualCandidates(params: {
   }
 
   // 4) Top cloud semantic vector matches (angle-invariant Turso DiskANN hits!)
-  for (const sm of (params.semanticMatches ?? []).slice(0, 3)) {
-    if (drafts.length >= 7) break;
+  // Reserve dedicated slots so Lens/alternatives cannot starve high-confidence vector hits.
+  let semAdded = 0;
+  for (const sm of (params.semanticMatches ?? []).slice(0, 4)) {
+    if (semAdded >= 3 || drafts.length >= 9) break;
     if (!sm.thumbUrl) continue;
     if (
       isCandidateRejected(
@@ -1336,6 +1338,7 @@ export async function verifyAndAttachVisualCandidates(params: {
     ) {
       continue;
     }
+    const before = drafts.length;
     pushDraft({
       id: `cand-sem-${drafts.length}`,
       isPrimary: false,
@@ -1357,11 +1360,13 @@ export async function verifyAndAttachVisualCandidates(params: {
       presetPageUrl: sm.pageUrl,
       presetSourceLabel: `Catálogo (${sm.source})`,
     });
+    if (drafts.length > before) semAdded++;
   }
 
   // 5) Top filtered SQLite catalog hits that already have a real photo thumbnail
-  for (const ch of (params.catalogPhotoCandidates ?? []).slice(0, 3)) {
-    if (drafts.length >= 8) break;
+  let catAdded = 0;
+  for (const ch of (params.catalogPhotoCandidates ?? []).slice(0, 4)) {
+    if (catAdded >= 2 || drafts.length >= 10) break;
     if (!ch.thumbUrl) continue;
     if (
       isCandidateRejected(
@@ -1376,6 +1381,7 @@ export async function verifyAndAttachVisualCandidates(params: {
     ) {
       continue;
     }
+    const before = drafts.length;
     pushDraft({
       id: `cand-cat-${drafts.length}`,
       isPrimary: false,
@@ -1397,10 +1403,11 @@ export async function verifyAndAttachVisualCandidates(params: {
       presetPageUrl: ch.url,
       presetSourceLabel: ch.source,
     });
+    if (drafts.length > before) catAdded++;
   }
 
   const evaluated = await Promise.all(
-    drafts.slice(0, 7).map(async (draft) => {
+    drafts.slice(0, 10).map(async (draft) => {
       const refPhoto = draft.presetImageUrl
         ? {
             imageUrl: draft.presetImageUrl,
