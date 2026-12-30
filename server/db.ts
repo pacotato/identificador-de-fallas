@@ -174,10 +174,114 @@ export function getDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_gal_rej_key ON gallery_photo_rejections(falla_key);
   `);
 
+  // Non-breaking schema upgrade for optional multi-hash columns (vertical vHash + top-60% remate topHash)
+  for (const colDef of ['v_dhash TEXT', 'top_dhash TEXT']) {
+    try {
+      db.exec(`ALTER TABLE reference_images ADD COLUMN ${colDef}`);
+    } catch {
+      // Column already exists
+    }
+  }
+
   removeGeologicalNoiseRows(db);
 
   dbInstance = db;
   return db;
+}
+
+/**
+ * Removes exact duplicate `thumb_url` rows (e.g. reused commission shields/news thumbnails
+ * on distritofallas), keeping the single row with the richest metadata per URL.
+ */
+export function deduplicateReferenceImagesByThumbUrl(db?: DatabaseSync): number {
+  const target = db ?? getDb();
+  const dupUrls = target
+    .prepare(
+      `SELECT thumb_url
+       FROM reference_images
+       WHERE thumb_url IS NOT NULL AND thumb_url != ''
+       GROUP BY thumb_url
+       HAVING COUNT(*) > 1`
+    )
+    .all() as Array<{ thumb_url: string }>;
+
+  if (dupUrls.length === 0) return 0;
+
+  const getRows = target.prepare(
+    `SELECT id, source, title, year, commission, artist, motto, section
+     FROM reference_images
+     WHERE thumb_url = ?`
+  );
+  const delRow = target.prepare('DELETE FROM reference_images WHERE id = ?');
+
+  const scoreRow = (r: {
+    source: string;
+    title: string;
+    year: number | null;
+    commission: string | null;
+    artist: string | null;
+    motto: string | null;
+    section: string | null;
+  }): number => {
+    let s = 0;
+    if (r.year) s += 3;
+    if (r.commission) s += 4;
+    if (r.artist) s += 5;
+    if (r.motto) s += 3;
+    if (r.section) s += 2;
+    if (!/\[esb[oòó]s\]|\bbocet/i.test(r.title)) s += 2;
+    if (r.source === 'bdfallas' || r.source === 'totfalles' || r.source === 'loratpenat') s += 4;
+    return s;
+  };
+
+  let removed = 0;
+  target.exec('BEGIN');
+  try {
+    for (const d of dupUrls) {
+      const rows = getRows.all(d.thumb_url) as Array<{
+        id: string;
+        source: string;
+        title: string;
+        year: number | null;
+        commission: string | null;
+        artist: string | null;
+        motto: string | null;
+        section: string | null;
+      }>;
+      if (rows.length <= 1) continue;
+      rows.sort((a, b) => scoreRow(b) - scoreRow(a));
+      for (let i = 1; i < rows.length; i++) {
+        delRow.run(rows[i].id);
+        removed += 1;
+      }
+    }
+    target.exec('COMMIT');
+  } catch (err) {
+    target.exec('ROLLBACK');
+    throw err;
+  }
+  if (removed > 0) invalidateDHashCache();
+  return removed;
+}
+
+export function upsertReferenceMultiHashesBatch(
+  items: Array<{ id: string; vHash: string; topHash: string }>
+): number {
+  if (items.length === 0) return 0;
+  const db = getDb();
+  const stmt = db.prepare('UPDATE reference_images SET v_dhash = ?, top_dhash = ? WHERE id = ?');
+  db.exec('BEGIN');
+  try {
+    for (const item of items) {
+      stmt.run(item.vHash, item.topHash, item.id);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  invalidateDHashCache();
+  return items.length;
 }
 
 /**
@@ -1562,13 +1666,20 @@ export function getExistingReferenceIds(source?: ReferenceSource): Set<string> {
 }
 
 /**
- * Compact in-memory dual-Uint32 dHash index (~550 KB RAM for 68,523 images!).
+ * Compact in-memory multi-hash index (~550 KB RAM base + optional vertical/top hashes).
  * Replaces repeated full SQLite table scans with <0.5ms SWAR popcount search in RAM.
  */
 interface DHashRamIndex {
   ids: string[];
   hi: Uint32Array;
   lo: Uint32Array;
+  vHi: Uint32Array;
+  vLo: Uint32Array;
+  tHi: Uint32Array;
+  tLo: Uint32Array;
+  hasV: Uint8Array;
+  hasT: Uint8Array;
+  multiCount: number;
 }
 
 let dHashRamIndex: DHashRamIndex | null = null;
@@ -1588,13 +1699,20 @@ function getDHashRamIndex(): DHashRamIndex {
   if (dHashRamIndex) return dHashRamIndex;
   const db = getDb();
   const rows = db
-    .prepare('SELECT id, dhash FROM reference_images')
-    .all() as Array<{ id: string; dhash: string }>;
+    .prepare('SELECT id, dhash, v_dhash, top_dhash FROM reference_images')
+    .all() as Array<{ id: string; dhash: string; v_dhash: string | null; top_dhash: string | null }>;
   const n = rows.length;
   const ids = new Array<string>(n);
   const hi = new Uint32Array(n);
   const lo = new Uint32Array(n);
+  const vHi = new Uint32Array(n);
+  const vLo = new Uint32Array(n);
+  const tHi = new Uint32Array(n);
+  const tLo = new Uint32Array(n);
+  const hasV = new Uint8Array(n);
+  const hasT = new Uint8Array(n);
   let len = 0;
+  let multiCount = 0;
   for (let i = 0; i < n; i++) {
     const h = rows[i].dhash;
     if (!h || h.length !== 16) continue;
@@ -1604,23 +1722,53 @@ function getDHashRamIndex(): DHashRamIndex {
     ids[len] = rows[i].id;
     hi[len] = h1 >>> 0;
     lo[len] = h2 >>> 0;
+    const vh = rows[i].v_dhash;
+    if (vh && vh.length === 16) {
+      const vh1 = parseInt(vh.slice(0, 8), 16);
+      const vh2 = parseInt(vh.slice(8, 16), 16);
+      if (!Number.isNaN(vh1) && !Number.isNaN(vh2)) {
+        vHi[len] = vh1 >>> 0;
+        vLo[len] = vh2 >>> 0;
+        hasV[len] = 1;
+        multiCount++;
+      }
+    }
+    const th = rows[i].top_dhash;
+    if (th && th.length === 16) {
+      const th1 = parseInt(th.slice(0, 8), 16);
+      const th2 = parseInt(th.slice(8, 16), 16);
+      if (!Number.isNaN(th1) && !Number.isNaN(th2)) {
+        tHi[len] = th1 >>> 0;
+        tLo[len] = th2 >>> 0;
+        hasT[len] = 1;
+      }
+    }
     len++;
   }
   dHashRamIndex = {
     ids: len === n ? ids : ids.slice(0, len),
     hi: len === n ? hi : hi.subarray(0, len),
     lo: len === n ? lo : lo.subarray(0, len),
+    vHi: len === n ? vHi : vHi.subarray(0, len),
+    vLo: len === n ? vLo : vLo.subarray(0, len),
+    tHi: len === n ? tHi : tHi.subarray(0, len),
+    tLo: len === n ? tLo : tLo.subarray(0, len),
+    hasV: len === n ? hasV : hasV.subarray(0, len),
+    hasT: len === n ? hasT : hasT.subarray(0, len),
+    multiCount,
   };
   return dHashRamIndex;
 }
 
 /**
  * Ultra-fast, low-RAM 2-phase visual search (scales cleanly to 70,000+ images on Render 512MB):
- * Phase 1: Scan compact Uint32Array dHash index in RAM (~0.4ms, ~550 KB RAM!) keeping Hamming <= 14.
+ * Phase 1: Scan compact Uint32Array dHash index in RAM (~0.4ms) keeping Hamming <= 14.
+ *          When optional `vHash` / `topHash` are available on both sides, also rescues
+ *          shifted crops & crowd-blocked lower halves (Hamming <= 10).
  * Phase 2: Load full color_vec + metadata from SQLite ONLY for those <= 32 candidate rows.
  */
 export function findReferenceImageMatches(
-  signature: VisualSignature,
+  signature: VisualSignature & { vHash?: string; topHash?: string },
   minSimilarity = 86,
   limit = 4
 ): ReferenceImageRecord[] {
@@ -1632,10 +1780,25 @@ export function findReferenceImageMatches(
   if (Number.isNaN(qHi) || Number.isNaN(qLo)) return [];
 
   const index = getDHashRamIndex();
+  const useV = Boolean(signature.vHash && signature.vHash.length === 16 && index.multiCount > 0);
+  const useT = Boolean(signature.topHash && signature.topHash.length === 16 && index.multiCount > 0);
+  const qvHi = useV ? parseInt(signature.vHash!.slice(0, 8), 16) >>> 0 : 0;
+  const qvLo = useV ? parseInt(signature.vHash!.slice(8, 16), 16) >>> 0 : 0;
+  const qtHi = useT ? parseInt(signature.topHash!.slice(0, 8), 16) >>> 0 : 0;
+  const qtLo = useT ? parseInt(signature.topHash!.slice(8, 16), 16) >>> 0 : 0;
+
   const shortList: Array<{ id: string; hamming: number }> = [];
-  const { ids, hi, lo } = index;
+  const { ids, hi, lo, vHi, vLo, tHi, tLo, hasV, hasT } = index;
   for (let i = 0; i < ids.length; i++) {
-    const h = popcount32(qHi ^ hi[i]) + popcount32(qLo ^ lo[i]);
+    let h = popcount32(qHi ^ hi[i]) + popcount32(qLo ^ lo[i]);
+    if (h > 14 && useV && hasV[i]) {
+      const hv = popcount32(qvHi ^ vHi[i]) + popcount32(qvLo ^ vLo[i]);
+      if (hv <= 10) h = hv;
+    }
+    if (h > 14 && useT && hasT[i]) {
+      const ht = popcount32(qtHi ^ tHi[i]) + popcount32(qtLo ^ tLo[i]);
+      if (ht <= 10) h = ht;
+    }
     if (h <= 14) {
       shortList.push({ id: ids[i], hamming: h });
     }

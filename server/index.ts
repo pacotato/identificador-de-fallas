@@ -67,7 +67,7 @@ import {
   verifyAndAttachVisualCandidates,
 } from './providers.js';
 import { localizeCommissionName } from './valencia-names.js';
-import { computeVisualSignatureFromBuffer } from './visual.js';
+import { computeMultiVisualSignaturesFromBuffer, computeVisualSignatureFromBuffer } from './visual.js';
 import type {
   AnalysisDiagnostics,
   ArchivedFalla,
@@ -553,6 +553,57 @@ function detectArchiveSourceHint(texts: string[]): string | null {
   if (/\bcanal\s*9\b|\brtvv\b|\bpunt\s*2\b/i.test(joined)) return 'RTVV archivo';
   if (/\befe\b|\bhemeroteca\b|\bbivaldi\b|\beuropeana\b/i.test(joined)) return 'archivo histórico';
   return null;
+}
+
+// Lightweight in-memory exact-image LRU cache (24h TTL, max 250 entries)
+// Saves both SerpApi Google Lens credits and Gemini calls on repeated identical uploads.
+interface ExactCacheEntry {
+  result: FallaIdentification;
+  expiresAt: number;
+}
+const EXACT_IMAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const EXACT_IMAGE_CACHE_MAX = 250;
+const exactImageCache = new Map<string, ExactCacheEntry>();
+
+function buildExactImageCacheKey(params: {
+  imageBase64: string;
+  secondaryImageBase64?: string;
+  language: Language;
+  userHint?: string;
+  exifHints?: IdentifyRequest['exifHints'];
+}): string {
+  const h = crypto.createHash('sha256');
+  h.update(params.imageBase64);
+  if (params.secondaryImageBase64) h.update(`|2:${params.secondaryImageBase64}`);
+  h.update(`|l:${params.language}`);
+  if (params.userHint) h.update(`|h:${params.userHint.trim().toLowerCase()}`);
+  if (params.exifHints?.year) h.update(`|y:${params.exifHints.year}`);
+  if (typeof params.exifHints?.latitude === 'number' && typeof params.exifHints?.longitude === 'number') {
+    h.update(`|g:${params.exifHints.latitude.toFixed(4)},${params.exifHints.longitude.toFixed(4)}`);
+  }
+  return h.digest('hex');
+}
+
+function getCachedExactResult(key: string): FallaIdentification | null {
+  const entry = exactImageCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    exactImageCache.delete(key);
+    return null;
+  }
+  // Refresh LRU recency
+  exactImageCache.delete(key);
+  exactImageCache.set(key, entry);
+  return entry.result;
+}
+
+function setCachedExactResult(key: string, result: FallaIdentification): void {
+  if (!result.isFalla || result.confidence === 'baja') return;
+  if (exactImageCache.size >= EXACT_IMAGE_CACHE_MAX) {
+    const oldestKey = exactImageCache.keys().next().value;
+    if (oldestKey) exactImageCache.delete(oldestKey);
+  }
+  exactImageCache.set(key, { result, expiresAt: Date.now() + EXACT_IMAGE_CACHE_TTL_MS });
 }
 
 function parseYearRangeUpperBound(yearRange?: string | null): number | null {
@@ -1742,6 +1793,20 @@ app.post('/api/identify', async (req, res) => {
     const apiKey = req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim();
     const cleanBase64 = body.imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
     const hintFilters = parseUserHintFilters(body.userHint);
+    const exactCacheKey = buildExactImageCacheKey({
+      imageBase64: cleanBase64,
+      secondaryImageBase64,
+      language,
+      userHint: typeof body.userHint === 'string' ? body.userHint : undefined,
+      exifHints: body.exifHints,
+    });
+    if (!hasRejections && !body.skipLocalMatch) {
+      const cached = getCachedExactResult(exactCacheKey);
+      if (cached) {
+        res.json(cached);
+        return;
+      }
+    }
     const model =
       typeof body.model === 'string' && body.model.trim().length > 0
         ? body.model.trim()
@@ -2007,11 +2072,31 @@ app.post('/api/identify', async (req, res) => {
       const shouldRetryLensWithCrop =
         !hasStrongLensHit || lensResult.rawCount < 2 || hasRejections;
 
-      // Zero-cost local visual rescue: if Pass 1 found no exact local catalog match,
-      // check center-80% crop (strips screenshot borders/watermarks) and horizontal flip
-      // against all 56,238+ local signatures (0 API tokens, ~4ms CPU).
+      // Zero-cost local multi-hash & secondary-photo visual rescue (0 API tokens, <1ms RAM index):
+      // Checks center-80% crop, horizontal flip, vertical/top-60% hashes (when backfilled),
+      // AND the optional 2nd photo if the user supplied one!
       let localMultiCropHits = 0;
       const seenRefIds = new Set(referenceMatches.map((m) => m.id));
+      if (referenceMatches.length === 0) {
+        try {
+          const multiSig = await computeMultiVisualSignaturesFromBuffer(Buffer.from(cleanBase64, 'base64'));
+          const multiHits = findReferenceImageMatches(multiSig, 86, 4).filter(
+            (m) =>
+              !seenRefIds.has(m.id) &&
+              !isCandidateRejected(
+                { year: m.year, commission: m.commission ?? m.title, motto: m.motto, referenceImageUrl: m.thumbUrl },
+                rejectedCandidates
+              )
+          );
+          for (const m of multiHits) seenRefIds.add(m.id);
+          if (multiHits.length > 0) {
+            referenceMatches = [...referenceMatches, ...multiHits].slice(0, 6);
+            localMultiCropHits += multiHits.length;
+          }
+        } catch {
+          // ignore decode error
+        }
+      }
       if (referenceMatches.length === 0) {
         const altHits = await findAlternateLocalReferenceMatches(
           cleanBase64,
@@ -2022,6 +2107,28 @@ app.post('/api/identify', async (req, res) => {
         if (altHits.length > 0) {
           referenceMatches = [...referenceMatches, ...altHits].slice(0, 6);
           localMultiCropHits += altHits.length;
+        }
+      }
+      if (secondaryImageBase64) {
+        try {
+          const secMulti = await computeMultiVisualSignaturesFromBuffer(Buffer.from(secondaryImageBase64, 'base64'));
+          const secHits = findReferenceImageMatches(secMulti, 86, 4).filter(
+            (m) =>
+              !seenRefIds.has(m.id) &&
+              !isCandidateRejected(
+                { year: m.year, commission: m.commission ?? m.title, motto: m.motto, referenceImageUrl: m.thumbUrl },
+                rejectedCandidates
+              )
+          );
+          for (const m of secHits) seenRefIds.add(m.id);
+          if (secHits.length > 0) {
+            referenceMatches = [...referenceMatches, ...secHits]
+              .sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0))
+              .slice(0, 6);
+            localMultiCropHits += secHits.length;
+          }
+        } catch {
+          // ignore secondary decode error
         }
       }
 
@@ -2127,6 +2234,29 @@ app.post('/api/identify', async (req, res) => {
               archiveSourceHint,
             })
           : [];
+
+      // If the 1st photo (and its crop) got no strong Lens hit AND a 2nd photo was provided,
+      // run Google Lens on the 2nd photo as a smart fallback (e.g., clearer angle or plaque!).
+      if (
+        secondaryImageBase64 &&
+        serpApiKey &&
+        body.useSerpApiLens !== false &&
+        !hasStrongLensHit &&
+        !cropFoundStrongHit
+      ) {
+        try {
+          const secLens = await searchWithSerpApiLens({
+            apiKey: serpApiKey,
+            imageBase64: secondaryImageBase64,
+            mimeType: secondaryMimeType,
+          });
+          if (secLens.matches.length > 0) {
+            croppedLensMatches = [...croppedLensMatches, ...secLens.matches].slice(0, 8);
+          }
+        } catch {
+          // ignore secondary Lens failure
+        }
+      }
 
       const combinedPass2Web = [...croppedLensMatches, ...detectiveWebMatches];
       allWebMatches = [...allWebMatches, ...combinedPass2Web];
@@ -2276,6 +2406,10 @@ app.post('/api/identify', async (req, res) => {
         ...n,
         commission: localizeCommissionName(n.commission, language),
       }));
+    }
+
+    if (!hasRejections && !body.skipLocalMatch) {
+      setCachedExactResult(exactCacheKey, result);
     }
 
     res.json(result);

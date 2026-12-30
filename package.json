@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "tsx --test server/prompt.test.ts",
     "eval": "tsx server/eval-benchmark.ts",
+    "backfill:hashes": "tsx server/backfill-multihash.ts",
     "seed:export": "tsx server/export-seed.ts",
     "start": "node dist-server/index.js"
   },

@@ -9,6 +9,7 @@ import {
 import {
   computeVisualSimilarity,
   decodeHtmlEntitiesInReferenceImages,
+  deduplicateReferenceImagesByThumbUrl,
   findCommunityRejectionsForPhoto,
   findReferencePhotoByMetadata,
   findRejectedGalleryUrlsForFalla,
@@ -45,6 +46,7 @@ import {
   buildFallaAngleKey,
   selectPriorityCandidates,
 } from './vectorize-catalog.js';
+import { computeMultiVisualSignaturesFromBuffer } from './visual.js';
 import { isCandidateRejected, localizeProviderError, selectTursoFastPathCandidate } from './providers.js';
 
 test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
@@ -1052,4 +1054,41 @@ test('decodeHtmlEntitiesInReferenceImages cleans numeric HTML entities', () => {
   assert.equal(row.commission, 'Plaza "Demo"');
   assert.equal(row.motto, 'Lema “Ok”');
   db.prepare('DELETE FROM reference_images WHERE id = ?').run('df-test-html-ent');
+});
+
+test('deduplicateReferenceImagesByThumbUrl keeps the richest metadata row', () => {
+  loadSeedSnapshotIfEmpty();
+  const db = getDb();
+  const now = new Date().toISOString();
+  const sharedUrl = 'https://example.com/shared-test-dup.jpg';
+  db.prepare(
+    `INSERT OR REPLACE INTO reference_images
+     (id, source, title, year, commission, artist, motto, category, section, page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at)
+     VALUES (?, 'distritofallas', 'Noticia pobre', 2011, NULL, NULL, NULL, 'grande', NULL, 'https://example.com/1', ?, NULL, NULL, '0000000000000000', '[]', ?)`
+  ).run('dup-test-poor', sharedUrl, now);
+  db.prepare(
+    `INSERT OR REPLACE INTO reference_images
+     (id, source, title, year, commission, artist, motto, category, section, page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at)
+     VALUES (?, 'bdfallas', 'Ficha completa', 2011, 'Plaza del Pilar', 'José Lafarga', 'Lema Real', 'grande', 'ESPECIAL', 'https://example.com/2', ?, NULL, NULL, '0000000000000000', '[]', ?)`
+  ).run('dup-test-rich', sharedUrl, now);
+
+  const removed = deduplicateReferenceImagesByThumbUrl(db);
+  assert.ok(removed >= 1);
+  assert.equal(db.prepare('SELECT id FROM reference_images WHERE id = ?').get('dup-test-poor'), undefined);
+  assert.ok(db.prepare('SELECT id FROM reference_images WHERE id = ?').get('dup-test-rich'));
+  db.prepare('DELETE FROM reference_images WHERE id = ?').run('dup-test-rich');
+});
+
+test('computeMultiVisualSignaturesFromBuffer produces valid dHash, vHash, topHash, and colorVec', async () => {
+  const sharp = (await import('sharp')).default;
+  const buf = await sharp({
+    create: { width: 120, height: 160, channels: 3, background: { r: 40, g: 120, b: 220 } },
+  })
+    .png()
+    .toBuffer();
+  const sig = await computeMultiVisualSignaturesFromBuffer(buf);
+  assert.match(sig.dHash, /^[0-9a-f]{16}$/);
+  assert.match(sig.vHash, /^[0-9a-f]{16}$/);
+  assert.match(sig.topHash, /^[0-9a-f]{16}$/);
+  assert.equal(sig.colorVec.length, 192);
 });
