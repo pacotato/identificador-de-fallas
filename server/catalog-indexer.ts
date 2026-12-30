@@ -436,7 +436,13 @@ async function fetchWikimediaCategoryQueue(): Promise<CategoryTarget[]> {
   queue.push(
     { title: 'Category:Ninot_Indultat', year: null, commissionHint: null },
     { title: 'Category:Ninot_indultat', year: null, commissionHint: null },
-    { title: 'Category:Museu_Faller_de_València', year: null, commissionHint: null }
+    { title: 'Category:Museu_Faller_de_València', year: null, commissionHint: null },
+    { title: 'Category:Fallas_de_Valencia', year: null, commissionHint: null },
+    { title: 'Category:Falles_del_Botànic', year: null, commissionHint: null },
+    { title: 'Category:Falles_del_Carme', year: null, commissionHint: null },
+    { title: 'Category:Ninots', year: null, commissionHint: null },
+    { title: 'Category:Ninots_Fallers', year: null, commissionHint: null },
+    { title: 'Category:Comissió_fallera_Rubén_Vela-Doctor_Waksman', year: null, commissionHint: 'Rubén Vela - Doctor Waksman' }
   );
 
   // Deduplicate categories by title
@@ -1643,10 +1649,31 @@ export async function indexWikimediaCommonsDeepSearch(maxNewImages = 1500): Prom
 
   try {
     const queries = [
+      '"Fallas" Valencia',
+      '"Falla infantil"',
+      'Fallas Valencia 2025',
+      'Fallas Valencia 2024',
+      'Fallas Valencia 2023',
+      'Fallas Valencia 2022',
+      'Fallas Valencia 2019',
+      'Fallas Valencia 2018',
+      'Fallas Valencia 2017',
+      'Fallas Valencia 2016',
+      'Fallas Valencia 2015',
+      'Fallas Valencia 2014',
+      'Fallas Valencia 2013',
+      'Fallas Valencia 2012',
+      'Fallas Valencia 2011',
+      'Fallas Valencia 2010',
+      'Fallas Valencia 2009',
+      'Fallas Valencia 2008',
+      'Fallas Valencia 2007',
+      'Fallas Valencia 2006',
+      'Fallas Valencia 2005',
+      'Fallas Valencia 1990',
+      'Fallas Valencia 1980',
       'Falla Valencia',
-      'Fallas Valencia',
       'Falles València',
-      'Falla infantil Valencia',
       'Ninot indultat',
       'Falla Plaza del Ayuntamiento',
       'Falla Convento Jerusalén',
@@ -1681,7 +1708,7 @@ export async function indexWikimediaCommonsDeepSearch(maxNewImages = 1500): Prom
       if (candidates.length >= clampedLimit) break;
 
       let sroffset = 0;
-      for (let pageIdx = 0; pageIdx < 6; pageIdx++) {
+      for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
         if (candidates.length >= clampedLimit) break;
 
         const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
@@ -3549,6 +3576,635 @@ export async function indexFallersEs(maxNewImages = 800): Promise<{
 
     const stats = getDatabaseStats();
     progress.lastMessage = `Fallers indexado: +${progress.added} imágenes nuevas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+/**
+ * Indexes real multi-angle Fallas monument galleries (Grandes & Infantiles) from FotosFallas.com
+ * (`fotosfallas.com/sitemap.xml`, robots.txt Allow: /). Skips English/French duplicate pages (`-i.htm`, `-f.htm`).
+ */
+export async function indexFotosFallas(maxNewImages = 2500): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('fotosfallas');
+  const clampedLimit = Math.max(20, Math.min(5000, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'fotosfallas',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Descargando sitemap de galerías de FotosFallas.com…',
+  };
+
+  try {
+    const smRes = await fetch('https://www.fotosfallas.com/sitemap.xml', {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!smRes.ok) {
+      throw new Error(`FotosFallas sitemap HTTP ${smRes.status}`);
+    }
+    const smXml = await smRes.text();
+    const allLocs = Array.from(smXml.matchAll(/<loc>([^<]+)<\/loc>/g), (m) => m[1].trim());
+
+    // Keep unique Spanish monument pages (skip -i.htm English, -f.htm French, videos, consejos, contactar, fuegos, ofrenda)
+    const monumentPages = allLocs.filter(
+      (u) =>
+        /\.htm$/i.test(u) &&
+        !/-(?:i|f)\.htm$/i.test(u) &&
+        !/contactar|consejos|fuegos|ofrenda|video|recorrido|info_fallas|mascleta|crida|desperta|cabalgata|iluminacion|luces|index\.htm$|fotos\.htm$/i.test(
+          u
+        ) &&
+        /fotos_fallas|fallas\d{2,4}|exponinot/i.test(u)
+    );
+
+    progress.total = monumentPages.length;
+    let addedCount = 0;
+
+    await runWithConcurrency(
+      monumentPages,
+      6,
+      async (pageUrl) => {
+        if (addedCount >= clampedLimit) return;
+        progress.processed += 1;
+        try {
+          const res = await fetch(pageUrl, {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(10000),
+          });
+          if (!res.ok) return;
+          const html = await res.text();
+
+          const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+          const rawTitle = decodeHtmlEntities(titleMatch?.[1] ?? '').replace(/\s+/g, ' ').trim();
+          const year = extractYearFromText(pageUrl) ?? extractYearFromText(rawTitle);
+          if (!year) return;
+
+          // Extract commission from title like "Fallas Valencia 2024 - Falla Antiga Campanar"
+          let commission: string | null = null;
+          const dashParts = rawTitle.split(/\s*[-–—|]\s*/);
+          if (dashParts.length >= 2) {
+            const candidateComm = dashParts
+              .slice(1)
+              .join(' - ')
+              .replace(/^Fallas?\s+(?:de\s+Val[èe]ncia\s+)?/i, '')
+              .replace(/\b(?:infantil|grande|20\d{2}|19\d{2})\b/gi, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (candidateComm.length >= 3) commission = candidateComm;
+          }
+
+          const isInfantil =
+            /-inf\.htm|infantil/i.test(pageUrl) || /\binfantil\b/i.test(rawTitle);
+          const category: FallaCategory = isInfantil ? 'infantil' : 'grande';
+
+          // Find monument album photos (skip cabecera, flags, icons, banners)
+          const rawSrcs = Array.from(
+            new Set(
+              Array.from(html.matchAll(/(?:src|href)=["']([^"']+\.(?:jpe?g|png|webp))["']/gi), (m) =>
+                m[1].trim()
+              )
+            )
+          ).filter(
+            (s) =>
+              !/cabecera|flag|bandera|icon|logo|banner|fondo|botones|menu|flecha|volver|twitter|facebook|instagram|youtube/i.test(
+                s
+              ) && /album|falla|ninot|foto/i.test(s)
+          );
+
+          // Index up to 2 distinct angles per monument page
+          let perPage = 0;
+          for (const relSrc of rawSrcs) {
+            if (perPage >= 2 || addedCount >= clampedLimit) break;
+            let absUrl: string;
+            try {
+              absUrl = new URL(relSrc, pageUrl).toString();
+            } catch {
+              continue;
+            }
+            const slugKey = absUrl
+              .replace(/^https?:\/\/(?:www\.)?fotosfallas\.com\//i, '')
+              .replace(/[^a-zA-Z0-9_-]/g, '_')
+              .slice(-70);
+            const id = `ff-${slugKey}`;
+            if (existingIds.has(id)) continue;
+
+            const buf = await fetchImageBuffer(absUrl);
+            if (!buf) continue;
+            try {
+              const sig = await computeVisualSignatureFromBuffer(buf);
+              upsertReferenceImage({
+                id,
+                source: 'fotosfallas',
+                title: rawTitle || `${commission ?? 'Falla'} (${year})`,
+                year,
+                commission,
+                artist: null,
+                motto: null,
+                category,
+                section: null,
+                pageUrl,
+                thumbUrl: absUrl,
+                lat: null,
+                lng: null,
+                visualSignature: sig,
+              });
+              existingIds.add(id);
+              perPage += 1;
+              addedCount += 1;
+              progress.added += 1;
+            } catch {
+              // skip corrupt img
+            }
+          }
+        } catch {
+          // ignore page error
+        }
+      },
+      40
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `FotosFallas.com indexado: +${progress.added} fotos reales (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+/**
+ * Indexes València Fallas monument photos directly from Don Falleret's public Jetpack image sitemaps
+ * (`donfalleret.com/image-sitemap-1.xml` .. `45.xml`, robots Allow: /).
+ */
+export async function indexDonFalleret(maxNewImages = 2500): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('donfalleret');
+  const clampedLimit = Math.max(20, Math.min(5000, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'donfalleret',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Descargando image-sitemaps públicos de Don Falleret…',
+  };
+
+  try {
+    const idxRes = await fetch('https://donfalleret.com/image-sitemap-index-1.xml', {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!idxRes.ok) {
+      throw new Error(`DonFalleret image-sitemap index HTTP ${idxRes.status}`);
+    }
+    const idxXml = await idxRes.text();
+    const smUrls = Array.from(idxXml.matchAll(/<loc>([^<]+)<\/loc>/g), (m) => m[1].trim()).reverse();
+
+    interface DfImgCandidate {
+      id: string;
+      title: string;
+      year: number | null;
+      commission: string | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: DfImgCandidate[] = [];
+    const seenIds = new Set<string>(existingIds);
+
+    for (const smUrl of smUrls) {
+      if (candidates.length >= clampedLimit) break;
+      try {
+        const res = await fetch(smUrl, {
+          headers: { 'User-Agent': USER_AGENT },
+          signal: AbortSignal.timeout(12000),
+        });
+        if (!res.ok) continue;
+        const xml = await res.text();
+        const urlBlocks = xml.match(/<url>[\s\S]*?<\/url>/g) ?? [];
+
+        for (const block of urlBlocks) {
+          if (candidates.length >= clampedLimit) break;
+          const loc = block.match(/<loc>([^<]+)<\/loc>/)?.[1]?.trim() ?? '';
+          const imgLoc = block.match(/<image:loc>([^<]+)<\/image:loc>/)?.[1]?.trim() ?? '';
+          if (!loc || !imgLoc || !/\.(?:jpe?g|png|webp)$/i.test(imgLoc)) continue;
+
+          // Derive readable title from URL slug
+          const slug = loc.replace(/\/+$/, '').split('/').pop() ?? '';
+          if (!slug || slug.length < 6) continue;
+          const readable = decodeURIComponent(slug).replace(/[-_]+/g, ' ').trim();
+
+          if (OTHER_TOWN_SKIP_REGEX.test(readable)) continue;
+          if (
+            NON_MONUMENT_POST_TITLE_RE.test(readable) ||
+            SKIP_TITLE_PATTERNS.some((re) => re.test(readable))
+          ) {
+            continue;
+          }
+          if (!/\bfalla\b|\bboceto\b|\bplant[àa]\b|\bninot\b|\besb[oó]s\b|\bmaqueta\b/i.test(readable)) {
+            continue;
+          }
+          if (/logo|banner|cartel|escudo|fmv|fallera|preseleccion/i.test(imgLoc)) continue;
+
+          const id = `dfal-${slug.slice(0, 64)}`;
+          if (seenIds.has(id)) continue;
+
+          const year = extractYearFromText(readable) ?? extractYearFromText(loc);
+          const parsed = parseCendraPostMetadata(toTitleCaseSpanish(readable), loc);
+          seenIds.add(id);
+          candidates.push({
+            id,
+            title: toTitleCaseSpanish(readable),
+            year: year ?? parsed.year,
+            commission: parsed.commission,
+            category: detectCategoryFromText(`${readable} ${imgLoc}`),
+            pageUrl: loc,
+            thumbUrl: imgLoc,
+          });
+        }
+      } catch {
+        // skip single sitemap error
+      }
+    }
+
+    progress.total = candidates.length;
+    progress.lastMessage = `Calculando firmas visuales de ${candidates.length} imágenes de Don Falleret…`;
+
+    await runWithConcurrency(
+      candidates,
+      6,
+      async (item) => {
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        progress.processed += 1;
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'donfalleret',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: null,
+            motto: null,
+            category: item.category,
+            section: null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // skip corrupt img
+        }
+      },
+      45
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Don Falleret indexado: +${progress.added} imágenes nuevas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+/**
+ * Indexes València city monument photos & sketches from Vive las Fallas (`vivelasfallas.es`, 5,690 Fallas posts).
+ */
+export async function indexViveLasFallas(maxNewImages = 1500): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('vivelasfallas');
+  const clampedLimit = Math.max(20, Math.min(3500, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'vivelasfallas',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Consultando archivo de monumentos de Vive las Fallas (vivelasfallas.es)…',
+  };
+
+  try {
+    interface WpPost {
+      id?: number;
+      date?: string;
+      link?: string;
+      title?: { rendered?: string };
+      content?: { rendered?: string };
+    }
+    interface Candidate {
+      id: string;
+      title: string;
+      year: number | null;
+      commission: string | null;
+      artist: string | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: Candidate[] = [];
+    const seenIds = new Set<string>(existingIds);
+    const searches = ['boceto', 'plantà', 'falla infantil', 'sección especial', 'ninot indultat', 'falla municipal'];
+
+    for (const term of searches) {
+      if (candidates.length >= clampedLimit) break;
+      for (let page = 1; page <= 20; page++) {
+        if (candidates.length >= clampedLimit) break;
+        const apiUrl = new URL('https://www.vivelasfallas.es/wp-json/wp/v2/posts');
+        apiUrl.searchParams.set('search', term);
+        apiUrl.searchParams.set('per_page', '25');
+        apiUrl.searchParams.set('page', String(page));
+        apiUrl.searchParams.set('_fields', 'id,date,link,title,content');
+
+        try {
+          const res = await fetch(apiUrl.toString(), {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!res.ok) break;
+          const posts = (await res.json()) as WpPost[];
+          if (!Array.isArray(posts) || posts.length === 0) break;
+
+          for (const post of posts) {
+            if (candidates.length >= clampedLimit) break;
+            if (!post.id || !post.link) continue;
+            const id = `vlf-${post.id}`;
+            if (seenIds.has(id)) continue;
+
+            const title = decodeHtmlEntities(post.title?.rendered ?? '');
+            if (!title) continue;
+            if (OTHER_TOWN_SKIP_REGEX.test(title)) continue;
+            if (NON_MONUMENT_POST_TITLE_RE.test(title) || SKIP_TITLE_PATTERNS.some((re) => re.test(title))) {
+              continue;
+            }
+            if (!/\bfalla\b|\bboceto\b|\bplant[àa]\b|\bninot\b|\besb[oó]s\b|\bmaqueta\b/i.test(title)) {
+              continue;
+            }
+
+            const thumbUrl = extractFirstWpContentImage(
+              post.content?.rendered ?? '',
+              /vivelasfallas\.es\/wp-content\/uploads\//i
+            );
+            if (!thumbUrl) continue;
+
+            const parsed = parseCendraPostMetadata(title, post.date ?? '');
+            seenIds.add(id);
+            candidates.push({
+              id,
+              title,
+              year: parsed.year,
+              commission: parsed.commission,
+              artist: parsed.artist,
+              category: parsed.category,
+              pageUrl: post.link,
+              thumbUrl,
+            });
+          }
+
+          if (posts.length < 25) break;
+          await new Promise((r) => setTimeout(r, 110));
+        } catch {
+          break;
+        }
+      }
+    }
+
+    progress.total = candidates.length;
+    progress.lastMessage = `Calculando firmas visuales de ${candidates.length} imágenes de Vive las Fallas…`;
+
+    await runWithConcurrency(
+      candidates,
+      5,
+      async (item) => {
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        progress.processed += 1;
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: 'vivelasfallas',
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: item.artist,
+            motto: null,
+            category: item.category,
+            section: null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // Skip undecodable image
+        }
+      },
+      55
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Vive las Fallas indexado: +${progress.added} imágenes nuevas (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}
+
+/**
+ * Indexes official Sección Especial Federation (`fallasdeespecial.com`) and Gremio de Artistas Falleros (`gremiodeartistasfalleros.com`).
+ */
+export async function indexFallasDeEspecialAndGremio(maxNewImages = 500): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingEsp = getExistingReferenceIds('fallasdeespecial');
+  const existingGrem = getExistingReferenceIds('gremioartistas');
+  const clampedLimit = Math.max(20, Math.min(1500, maxNewImages));
+
+  progress = {
+    running: true,
+    source: 'fallasdeespecial',
+    processed: 0,
+    total: clampedLimit,
+    added: 0,
+    lastMessage: 'Consultando Federación de Sección Especial y Gremio de Artistas Falleros…',
+  };
+
+  try {
+    interface WpPost {
+      id?: number;
+      date?: string;
+      link?: string;
+      title?: { rendered?: string };
+      content?: { rendered?: string };
+    }
+    interface Candidate {
+      id: string;
+      source: 'fallasdeespecial' | 'gremioartistas';
+      title: string;
+      year: number | null;
+      commission: string | null;
+      artist: string | null;
+      category: FallaCategory;
+      pageUrl: string;
+      thumbUrl: string;
+    }
+
+    const candidates: Candidate[] = [];
+    const sites: Array<{
+      baseUrl: string;
+      source: 'fallasdeespecial' | 'gremioartistas';
+      prefix: string;
+      domainRe: RegExp;
+      existing: Set<string>;
+    }> = [
+      {
+        baseUrl: 'https://fallasdeespecial.com',
+        source: 'fallasdeespecial',
+        prefix: 'fesp-',
+        domainRe: /fallasdeespecial\.com\/wp-content\/uploads\//i,
+        existing: existingEsp,
+      },
+      {
+        baseUrl: 'https://www.gremiodeartistasfalleros.com',
+        source: 'gremioartistas',
+        prefix: 'grem-',
+        domainRe: /gremiodeartistasfalleros\.com\/wp-content\/uploads\//i,
+        existing: existingGrem,
+      },
+    ];
+
+    for (const site of sites) {
+      for (let page = 1; page <= 12; page++) {
+        if (candidates.length >= clampedLimit) break;
+        const apiUrl = new URL(`${site.baseUrl}/wp-json/wp/v2/posts`);
+        apiUrl.searchParams.set('per_page', '25');
+        apiUrl.searchParams.set('page', String(page));
+        apiUrl.searchParams.set('_fields', 'id,date,link,title,content');
+
+        try {
+          const res = await fetch(apiUrl.toString(), {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!res.ok) break;
+          const posts = (await res.json()) as WpPost[];
+          if (!Array.isArray(posts) || posts.length === 0) break;
+
+          for (const post of posts) {
+            if (candidates.length >= clampedLimit) break;
+            if (!post.id || !post.link) continue;
+            const id = `${site.prefix}${post.id}`;
+            if (site.existing.has(id)) continue;
+
+            const title = decodeHtmlEntities(post.title?.rendered ?? '');
+            if (!title) continue;
+            if (OTHER_TOWN_SKIP_REGEX.test(title)) continue;
+            if (NON_MONUMENT_POST_TITLE_RE.test(title) || SKIP_TITLE_PATTERNS.some((re) => re.test(title))) {
+              continue;
+            }
+
+            const thumbUrl = extractFirstWpContentImage(post.content?.rendered ?? '', site.domainRe);
+            if (!thumbUrl) continue;
+
+            const parsed = parseCendraPostMetadata(title, post.date ?? '');
+            site.existing.add(id);
+            candidates.push({
+              id,
+              source: site.source,
+              title,
+              year: parsed.year,
+              commission: parsed.commission,
+              artist: parsed.artist,
+              category: parsed.category,
+              pageUrl: post.link,
+              thumbUrl,
+            });
+          }
+
+          if (posts.length < 25) break;
+        } catch {
+          break;
+        }
+      }
+    }
+
+    progress.total = candidates.length;
+    await runWithConcurrency(
+      candidates,
+      5,
+      async (item) => {
+        const buf = await fetchImageBuffer(item.thumbUrl);
+        progress.processed += 1;
+        if (!buf) return;
+        try {
+          const sig = await computeVisualSignatureFromBuffer(buf);
+          upsertReferenceImage({
+            id: item.id,
+            source: item.source,
+            title: item.title,
+            year: item.year,
+            commission: item.commission,
+            artist: item.artist,
+            motto: null,
+            category: item.category,
+            section: item.source === 'fallasdeespecial' ? 'Sección Especial' : null,
+            pageUrl: item.pageUrl,
+            thumbUrl: item.thumbUrl,
+            lat: null,
+            lng: null,
+            visualSignature: sig,
+          });
+          progress.added += 1;
+        } catch {
+          // skip
+        }
+      },
+      50
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Federación Especial y Gremio indexados: +${progress.added} imágenes nuevas (total: ${stats.referenceTotal}).`;
     return { stats, added: progress.added, processed: progress.processed };
   } finally {
     progress.running = false;

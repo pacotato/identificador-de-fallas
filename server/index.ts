@@ -308,7 +308,17 @@ function buildReferenceCatalogIdentification(
                       ? 'Fallas VLC'
                       : match.source === 'fallers'
                         ? 'Fallers'
-                        : 'Wikimedia Commons';
+                        : match.source === 'fotosfallas'
+                          ? 'FotosFallas'
+                          : match.source === 'donfalleret'
+                            ? 'Don Falleret'
+                            : match.source === 'vivelasfallas'
+                              ? 'Vive las Fallas'
+                              : match.source === 'fallasdeespecial'
+                                ? 'Federación Especial'
+                                : match.source === 'gremioartistas'
+                                  ? 'Gremio Artistas Falleros'
+                                  : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -364,7 +374,17 @@ function buildReferenceCatalogIdentification(
                           ? 'Fallas VLC'
                           : m.source === 'fallers'
                             ? 'Fallers'
-                            : 'Wikimedia Commons',
+                            : m.source === 'fotosfallas'
+                              ? 'FotosFallas'
+                              : m.source === 'donfalleret'
+                                ? 'Don Falleret'
+                                : m.source === 'vivelasfallas'
+                                  ? 'Vive las Fallas'
+                                  : m.source === 'fallasdeespecial'
+                                    ? 'Federación Especial'
+                                    : m.source === 'gremioartistas'
+                                      ? 'Gremio Artistas Falleros'
+                                      : 'Wikimedia Commons',
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
@@ -895,7 +915,12 @@ app.get('/api/database/references', (req, res) => {
     rawSource === 'hablemosdefallas' ||
     rawSource === 'totfalles' ||
     rawSource === 'fallasvlc' ||
-    rawSource === 'fallers'
+    rawSource === 'fallers' ||
+    rawSource === 'fotosfallas' ||
+    rawSource === 'donfalleret' ||
+    rawSource === 'vivelasfallas' ||
+    rawSource === 'fallasdeespecial' ||
+    rawSource === 'gremioartistas'
       ? rawSource
       : undefined;
   const records = listReferenceImages(q, limit, source).map((rec) => ({

@@ -5,14 +5,18 @@ import {
   indexCendraDigitalByYears,
   indexCendraDigitalFallas,
   indexDistritoFallas,
+  indexDonFalleret,
   indexFallasComJcf,
+  indexFallasDeEspecialAndGremio,
   indexFallasVlc,
   indexFallersEs,
   indexFlickrFallas,
   indexFlickrWithApiKey,
+  indexFotosFallas,
   indexHablemosDeFallas,
   indexOpenverseFlickrFallas,
   indexTotFalles,
+  indexViveLasFallas,
   indexWikimediaCommonsDeepSearch,
   indexWikimediaCommonsFallas,
   repairExistingBDFallasMetadata,
@@ -123,6 +127,34 @@ async function main() {
     console.log(`Indexing Fallers.es (up to +${fallersLimit})...`);
     const fa = await indexFallersEs(fallersLimit);
     console.log(`Fallers.es done: +${fa.added} added (${fa.processed} processed)`);
+  }
+
+  const ffLimit = Number(process.env.FOTOSFALLAS_LIMIT ?? 0);
+  if (ffLimit > 0) {
+    console.log(`Indexing FotosFallas.com galleries (up to +${ffLimit})...`);
+    const ff = await indexFotosFallas(ffLimit);
+    console.log(`FotosFallas.com done: +${ff.added} added (${ff.processed} processed)`);
+  }
+
+  const dfalLimit = Number(process.env.DONFALLERET_LIMIT ?? 0);
+  if (dfalLimit > 0) {
+    console.log(`Indexing Don Falleret image sitemaps (up to +${dfalLimit})...`);
+    const dfal = await indexDonFalleret(dfalLimit);
+    console.log(`Don Falleret done: +${dfal.added} added (${dfal.processed} processed)`);
+  }
+
+  const vlfLimit = Number(process.env.VIVELASFALLAS_LIMIT ?? 0);
+  if (vlfLimit > 0) {
+    console.log(`Indexing Vive las Fallas (up to +${vlfLimit})...`);
+    const vlf = await indexViveLasFallas(vlfLimit);
+    console.log(`Vive las Fallas done: +${vlf.added} added (${vlf.processed} processed)`);
+  }
+
+  const espLimit = Number(process.env.ESPECIAL_GREMIO_LIMIT ?? 0);
+  if (espLimit > 0) {
+    console.log(`Indexing Federación Especial & Gremio Artistas (up to +${espLimit})...`);
+    const esp = await indexFallasDeEspecialAndGremio(espLimit);
+    console.log(`Federación Especial & Gremio done: +${esp.added} added (${esp.processed} processed)`);
   }
 
   const flickrKey = process.env.FLICKR_API_KEY?.trim();

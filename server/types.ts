@@ -14,7 +14,12 @@ export type ReferenceSource =
   | 'hablemosdefallas'
   | 'totfalles'
   | 'fallasvlc'
-  | 'fallers';
+  | 'fallers'
+  | 'fotosfallas'
+  | 'donfalleret'
+  | 'vivelasfallas'
+  | 'fallasdeespecial'
+  | 'gremioartistas';
 
 export type MatchSource =
   | 'local_archive'

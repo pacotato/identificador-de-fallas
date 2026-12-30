@@ -7,17 +7,21 @@ Aplicación web full-stack (React + Vite + Express + TypeScript + SQLite nativo 
 ## Arquitectura de reconocimiento gratuito
 
 1. **Banco visual y catálogos pre-indexados en SQLite (`seed/identificador-de-fallas-seed.json.gz`, carga streaming < 70 MB RAM) — 0 tokens**
-   - **48.109 imágenes indexadas** (**32.051 Fallas Grandes** + **16.058 Fallas Infantiles**) con firmas visuales (`dHash` + descriptor espacial RGB):
-     - **21.202** fichas completas y fotografías reales de **BDFallas** (100% del archivo: 10.920 Grandes + 10.282 Infantiles, con artista, lema, sección y extracción automática de galerías multi-ángulo).
-     - **11.013** fotografías reales de **Wikimedia Commons** (100% de categorías, *Falles infantils*, 1.204 carpetas `Falla *`, 219 carpetas `Plantà *`, *Ninot Indultat*, *Museu Faller*, años históricos 1944–2026 y búsqueda profunda).
-     - **7.428** fotografías y bocetos de **Cendra Digital** (5.649 Grandes + 1.779 Infantiles, incluyendo archivo 2010–2026).
+   - **51.000 imágenes indexadas** (**34.227 Fallas Grandes** + **16.773 Fallas Infantiles**, repartidas en **14 fuentes públicas**) con firmas visuales (`dHash` + descriptor espacial RGB):
+     - **21.202** fichas completas y fotografías reales de **BDFallas** (100% del archivo: 10.920 Grandes + 10.282 Infantiles, con artista, lema, sección y galerías multi-ángulo).
+     - **11.048** fotografías reales de **Wikimedia Commons** (100% de categorías, *Falles infantils*, 1.204 carpetas `Falla *`, 219 carpetas `Plantà *`, *Ninots*, *Museu Faller*, años 1944–2026 y búsqueda profunda).
+     - **7.428** fotografías y bocetos de **Cendra Digital** (5.649 Grandes + 1.779 Infantiles, archivo 2010–2026).
      - **4.311** fotografías reales con artista, lema y sección de **TotFalles** (2007–2017: 2.153 Grandes + 2.158 Infantiles).
      - **2.301** fotografías de monumentos de **Distrito Fallas**.
+     - **1.408** fotografías reales de galerías de **FotosFallas.com** (827 Grandes + 581 Infantiles).
+     - **1.303** fotografías de monumentos y *ninots* de **Don Falleret**.
      - **690** bocetos oficiales del **Geoportal Open Data del Ayuntamiento de València** (345 Grandes + 345 Infantiles con coordenadas GPS).
      - **593** fotografías públicas de **Flickr / Openverse**.
      - **261** monumentos y bocetos de València de **Hablemos de Fallas**.
      - **203** monumentos de **Fallas VLC** (2013–2025).
      - **107** monumentos e históricos de **Fallers**.
+     - **94** monumentos de la **Federación de Fallas de Sección Especial**.
+     - **51** monumentos y bocetos de **Vive las Fallas**.
    - **4.113 fichas documentales históricas (1887–2026)**: Open Data València (2017–2026), Ninot Indultat (1934–2026) y Wikipedia (Falla del Ayuntamiento y Sección Especial).
    - Búsqueda bilingüe automática **Castellano ↔ Valencià** de calles y comisiones.
 2. **Confirmación visual lado a lado + Aprendizaje comunitario anti-troleo en Turso**

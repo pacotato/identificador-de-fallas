@@ -1813,7 +1813,17 @@ export function findReferenceGalleryByMetadata(
                             ? 'Fallas VLC'
                             : r.source === 'fallers'
                               ? 'Fallers'
-                              : 'Open Data València',
+                              : r.source === 'fotosfallas'
+                                ? 'FotosFallas'
+                                : r.source === 'donfalleret'
+                                  ? 'Don Falleret'
+                                  : r.source === 'vivelasfallas'
+                                    ? 'Vive las Fallas'
+                                    : r.source === 'fallasdeespecial'
+                                      ? 'Federación Especial'
+                                      : r.source === 'gremioartistas'
+                                        ? 'Gremio Artistas Falleros'
+                                        : 'Open Data València',
       });
     }
   }
