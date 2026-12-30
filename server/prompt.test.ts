@@ -1097,6 +1097,28 @@ test('computeMultiVisualSignaturesFromBuffer produces valid dHash, vHash, topHas
   assert.equal(sig.colorVec.length, 192);
 });
 
+test('computeVisualSimilarity rescues vHash/topHash matches and night-cast luminance shifts', () => {
+  const vec = Array.from({ length: 192 }, (_, i) => (i % 3 === 0 ? 0.6 : i % 3 === 1 ? 0.35 : 0.2));
+  // Primary dHash totally different (hamming = 64), but topHash matches identically
+  const topRescued = computeVisualSimilarity(
+    { dHash: '0000000000000000', topHash: 'a5a5a5a5a5a5a5a5', colorVec: vec },
+    { dHash: 'ffffffffffffffff', topHash: 'a5a5a5a5a5a5a5a5', colorVec: vec }
+  );
+  assert.ok(topRescued >= 95, `Expected topHash rescue >= 95, got ${topRescued}`);
+
+  // Night-time orange sodium cast vs neutral daylight with identical structure (hamming = 2)
+  const dayVec = Array.from({ length: 192 }, (_, i) => {
+    const lum = 0.25 + ((i / 3) % 8) * 0.08;
+    return lum;
+  });
+  const nightVec = dayVec.map((v, i) => (i % 3 === 0 ? Math.min(1, v * 1.15) : i % 3 === 1 ? v * 0.9 : v * 0.5));
+  const nightScore = computeVisualSimilarity(
+    { dHash: '1234567890abcdef', colorVec: dayVec },
+    { dHash: '1234567890abcdec', colorVec: nightVec }
+  );
+  assert.ok(nightScore >= 85, `Expected night-cast luminance match >= 85, got ${nightScore}`);
+});
+
 test('extractMatchesFromGoogleCloudVision maps pages & archive matches cleanly', () => {
   const matches = extractMatchesFromGoogleCloudVision({
     bestGuessLabels: [{ label: 'falla valencia luna antigua' }],

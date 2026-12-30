@@ -23,7 +23,8 @@ export type ReferenceSource =
   | 'josesoriano'
   | 'europeana'
   | 'loratpenat'
-  | 'bayarri';
+  | 'bayarri'
+  | 'jcf';
 
 export type MatchSource =
   | 'local_archive'

@@ -7,7 +7,7 @@ Aplicación web full-stack (React + Vite + Express + TypeScript + SQLite nativo 
 ## Arquitectura de reconocimiento gratuito
 
 1. **Banco visual y catálogos pre-indexados en SQLite (`seed/identificador-de-fallas-seed.json.gz`, carga streaming < 70 MB RAM) — 0 tokens**
-   - **67.923 imágenes indexadas** (deduplicadas y limpias, incluyendo **11.799 imágenes anteriores a 2000**, **4.090 anteriores a 1980**, **51.013 con artista** y **49.125 con lema**) en **18 fuentes públicas**, con índice multi-hash en RAM (`dHash` + `61.274` con `vHash`/`topHash` `< 0,5 ms`) + descriptor espacial RGB:
+   - **68.069 imágenes indexadas** (deduplicadas y limpias, incluyendo **11.894 imágenes anteriores a 2000**, **4.145 anteriores a 1980**, **51.630 con artista** y **49.762 con lema**) en **19 fuentes públicas** (incluida **JCF · Museu Faller**), con índice multi-hash en RAM (`dHash` + `61.420` con `vHash`/`topHash` `< 0,5 ms`) + descriptor espacial RGB y tolerancia nocturna por luminancia:
      - **26.805** fichas completas y fotografías reales de **BDFallas** (100% del archivo + **+2.086** ángulos históricos 1933–1999 + **+3.517** ángulos icónicos 2000–2027 de Plaza del Ayuntamiento/Municipal, Sección Especial y 1ªA).
      - **15.323** fotografías y bocetos de **Cendra Digital** (incluyendo **+7.895** fotos históricas 1970–2006 Grandes e Infantiles).
      - **11.020** fotografías reales de **Wikimedia Commons** (100% de categorías, *Falles infantils*, 1.204 carpetas `Falla *`, 219 carpetas `Plantà *`, *Ninots*, *Museu Faller*, años 1908–2026 y búsqueda profunda; limpieza automática de falsos positivos geológicos).

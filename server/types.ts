@@ -24,6 +24,7 @@ export type ReferenceSource =
   | 'europeana'
   | 'loratpenat'
   | 'bayarri'
+  | 'jcf'
   | 'community';
 
 export type MatchSource =

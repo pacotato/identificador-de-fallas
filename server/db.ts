@@ -230,7 +230,7 @@ export function deduplicateReferenceImagesByThumbUrl(db?: DatabaseSync): number 
     if (r.motto) s += 3;
     if (r.section) s += 2;
     if (!/\[esb[oòó]s\]|\bbocet/i.test(r.title)) s += 2;
-    if (r.source === 'bdfallas' || r.source === 'totfalles' || r.source === 'loratpenat') s += 4;
+    if (r.source === 'bdfallas' || r.source === 'totfalles' || r.source === 'loratpenat' || r.source === 'jcf') s += 4;
     return s;
   };
 
@@ -1520,25 +1520,44 @@ function toLuminanceVec(vec: number[]): number[] {
   return out;
 }
 
-export function computeVisualSimilarity(a: VisualSignature, b: VisualSignature): number {
-  const hamming = hammingDistanceHex(a.dHash, b.dHash);
+export function computeVisualSimilarity(
+  a: VisualSignature & { vHash?: string; topHash?: string },
+  b: VisualSignature & { vHash?: string; topHash?: string }
+): number {
+  let hamming = hammingDistanceHex(a.dHash, b.dHash);
+  if (hamming > 14 && a.vHash && b.vHash && a.vHash.length === 16 && b.vHash.length === 16) {
+    const hv = hammingDistanceHex(a.vHash, b.vHash);
+    if (hv <= 10) hamming = hv;
+  }
+  if (hamming > 14 && a.topHash && b.topHash && a.topHash.length === 16 && b.topHash.length === 16) {
+    const ht = hammingDistanceHex(a.topHash, b.topHash);
+    if (ht <= 10) hamming = ht;
+  }
   const hashSim = Math.max(0, 1 - hamming / 64);
 
   // If either photo is monochrome or sepia-tinted, compare spatial luminance structure
   // instead of raw RGB so a sepia archive still isn't penalized against neutral B&W or color!
-  const useLuminance =
+  const hasMatchingVec =
     a.colorVec.length === b.colorVec.length &&
     a.colorVec.length >= 3 &&
-    a.colorVec.length % 3 === 0 &&
+    a.colorVec.length % 3 === 0;
+  const useLuminance =
+    hasMatchingVec &&
     (isMonochromeOrSepiaColorVec(a.colorVec) || isMonochromeOrSepiaColorVec(b.colorVec));
-  const colorCorr = Math.max(
-    0,
-    useLuminance
-      ? centeredCosineSimilarity(toLuminanceVec(a.colorVec), toLuminanceVec(b.colorVec))
-      : centeredCosineSimilarity(a.colorVec, b.colorVec)
-  );
+  const rgbCorr = Math.max(0, centeredCosineSimilarity(a.colorVec, b.colorVec));
+  const lumCorr =
+    hasMatchingVec && (useLuminance || hamming <= 10)
+      ? Math.max(0, centeredCosineSimilarity(toLuminanceVec(a.colorVec), toLuminanceVec(b.colorVec)))
+      : 0;
+  // For very strong structural matches (hamming <= 10), allow luminance structure (×0.92) to
+  // rescue night-time sodium-vapor/flash color shifts without raising false positives on unrelated photos.
+  const colorCorr = useLuminance
+    ? lumCorr
+    : hamming <= 10
+      ? Math.max(rgbCorr, lumCorr * 0.92)
+      : rgbCorr;
 
-  // Strict perceptual gate: two genuinely matching frames have dHash Hamming distance <= 14.
+  // Strict perceptual gate: two genuinely matching frames have effective Hamming distance <= 14.
   // Unrelated outdoor photos (blue sky + warm monument) have Hamming ~24-38 and must NOT score high.
   if (hamming > 14) {
     return Math.round(Math.min(45, (hashSim * 0.6 + colorCorr * 0.4) * 55));
@@ -1813,7 +1832,7 @@ export function findReferenceImageMatches(
   const rows = db
     .prepare(
       `SELECT id, source, title, year, commission, artist, motto, category, section,
-              page_url, thumb_url, lat, lng, dhash, color_vec
+              page_url, thumb_url, lat, lng, dhash, v_dhash, top_dhash, color_vec
        FROM reference_images
        WHERE id IN (${placeholders})`
     )
@@ -1832,6 +1851,8 @@ export function findReferenceImageMatches(
     lat: number | null;
     lng: number | null;
     dhash: string;
+    v_dhash: string | null;
+    top_dhash: string | null;
     color_vec: string;
   }>;
 
@@ -1846,6 +1867,8 @@ export function findReferenceImageMatches(
     }
     const similarity = computeVisualSimilarity(signature, {
       dHash: row.dhash,
+      vHash: row.v_dhash ?? undefined,
+      topHash: row.top_dhash ?? undefined,
       colorVec,
     });
     if (similarity >= minSimilarity) {
@@ -2469,7 +2492,9 @@ export function findReferenceGalleryByMetadata(
                                               ? 'Falla Lo Rat Penat'
                                               : r.source === 'bayarri'
                                                 ? 'Álbum Bayarri'
-                                                : 'Open Data València',
+                                                : r.source === 'jcf'
+                                                  ? 'JCF · Museu Faller'
+                                                  : 'Open Data València',
       });
     }
   }
