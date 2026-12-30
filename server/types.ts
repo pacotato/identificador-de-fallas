@@ -110,6 +110,7 @@ export interface LensSearchResult {
   rawCount: number;
   specialistCount: number;
   enrichedPages: number;
+  hintKeywords?: string[];
 }
 
 export interface AnalysisDiagnostics {

@@ -36,6 +36,7 @@ import {
   buildDetectiveWebQueries,
   extractMatchesFromGoogleCloudVision,
   extractPhotosFromArticleHtml,
+  extractVisionHintKeywords,
   isArchiveMediaUrl,
   isArchiveOrExactCandidate,
   isFallaRelevantMatch,
@@ -1116,6 +1117,27 @@ test('extractMatchesFromGoogleCloudVision maps pages & archive matches cleanly',
   assert.equal(matches[0].isExactMatch, true);
   assert.equal(matches[0].isSpecialistSource, true);
   assert.equal(matches[1].link, 'https://www.rtve.es/play/videos/no-do/fallas-1962/12345/');
+});
+
+test('extractMatchesFromGoogleCloudVision rescues trusted visuallySimilarImages and filters generic entities', () => {
+  const matches = extractMatchesFromGoogleCloudVision({
+    visuallySimilarImages: [
+      { url: 'https://www.bdfallas.com/falla/1989/convento-jerusalen' },
+      { url: 'https://random-photo-blog.example/statue.jpg' },
+    ],
+  });
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].isSpecialistSource, true);
+
+  const hints = extractVisionHintKeywords({
+    bestGuessLabels: [{ label: 'facade' }, { label: 'falla plaza del pilar' }],
+    webEntities: [
+      { description: 'Statue', score: 0.9 },
+      { description: 'Fallas of Valencia', score: 0.85 },
+      { description: 'Low score entity', score: 0.2 },
+    ],
+  });
+  assert.deepEqual(hints, ['falla plaza del pilar', 'Fallas of Valencia']);
 });
 
 test('monthly usage counters increment cleanly in SQLite meta table', () => {

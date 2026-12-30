@@ -13,13 +13,17 @@ import {
   syncWikipediaHistoricalCatalog,
 } from './catalog-indexer.js';
 import {
+  getTursoKv,
+  getTursoMonthlyUsage,
   getTursoVectorCount,
+  incrementTursoMonthlyUsage,
   initTursoAndPullIntoLocalDb,
   isTursoConfigured,
   pushCommunityConfirmationToTurso,
   pushCommunityRejectionToTurso,
   pushGalleryPhotoRejectionToTurso,
   searchTursoSemanticVectors,
+  setTursoKv,
   upsertTursoReferenceVector,
 } from './cloud-store.js';
 import {
@@ -1745,7 +1749,25 @@ app.post('/api/identify', async (req, res) => {
         return;
       }
 
-      referenceMatches = findReferenceImageMatches(body.visualSignature, 86, 4).filter(
+      let pass1Sig: { dHash: string; colorVec: number[]; vHash?: string; topHash?: string } =
+        body.visualSignature;
+      try {
+        const multi1 = await computeMultiVisualSignaturesFromBuffer(
+          Buffer.from(body.imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, ''), 'base64')
+        );
+        pass1Sig = {
+          dHash: body.visualSignature.dHash || multi1.dHash,
+          colorVec:
+            Array.isArray(body.visualSignature.colorVec) && body.visualSignature.colorVec.length === 192
+              ? body.visualSignature.colorVec
+              : multi1.colorVec,
+          vHash: multi1.vHash,
+          topHash: multi1.topHash,
+        };
+      } catch {
+        // Fall back to browser-supplied signature cleanly
+      }
+      referenceMatches = findReferenceImageMatches(pass1Sig, 86, 4).filter(
         (m) =>
           !isCandidateRejected(
             { year: m.year, commission: m.commission, motto: m.motto, referenceImageUrl: m.thumbUrl },
@@ -1820,7 +1842,21 @@ app.post('/api/identify', async (req, res) => {
       exifHints: body.exifHints,
     });
     if (!hasRejections && !body.skipLocalMatch) {
-      const cached = getCachedExactResult(exactCacheKey);
+      let cached = getCachedExactResult(exactCacheKey);
+      if (!cached && isTursoConfigured()) {
+        try {
+          const rawTurso = await getTursoKv(`cache:${exactCacheKey}`);
+          if (rawTurso) {
+            const parsed = JSON.parse(rawTurso) as ExactCacheEntry;
+            if (parsed?.result && Date.now() < parsed.expiresAt) {
+              cached = parsed.result;
+              exactImageCache.set(exactCacheKey, parsed);
+            }
+          }
+        } catch {
+          // Ignore corrupt/network cache misses
+        }
+      }
       if (cached) {
         res.json(cached);
         return;
@@ -1862,8 +1898,13 @@ app.post('/api/identify', async (req, res) => {
       // Priority 1: Official Google Cloud Vision WEB_DETECTION (1,000 free/month, hard-capped at GCV_MONTHLY_LIMIT=950)
       if (gcvApiKey && gcvMonthlyLimit > 0) {
         const monthKey = `gcv_usage_${new Date().toISOString().slice(0, 7)}`;
-        if (getMonthlyUsageCount(monthKey) < gcvMonthlyLimit) {
+        const localCount = getMonthlyUsageCount(monthKey);
+        const cloudCount = isTursoConfigured() ? await getTursoMonthlyUsage(monthKey) : 0;
+        if (Math.max(localCount, cloudCount) < gcvMonthlyLimit) {
           incrementMonthlyUsageCount(monthKey);
+          if (isTursoConfigured()) {
+            void incrementTursoMonthlyUsage(monthKey);
+          }
           const gcvRes = await searchWithGoogleCloudVision({
             apiKey: gcvApiKey,
             imageBase64: body.lensImageBase64 || cleanBase64,
@@ -2074,6 +2115,7 @@ app.post('/api/identify', async (req, res) => {
 
       const keywords = [
         ...ocrTexts,
+        ...(lensResult.hintKeywords ?? []),
         ...hintFilters.cleanTokens,
         ...(result.searchKeywords ?? []),
         ...(result.motto ? [result.motto] : []),
@@ -2209,7 +2251,24 @@ app.post('/api/identify', async (req, res) => {
             )
             .catch(() => []);
 
+          let cropGcvUsed = false;
+          let canCropGcv = false;
+          if (gcvApiKey && gcvMonthlyLimit > 0 && shouldRetryLensWithCrop && body.useSerpApiLens !== false) {
+            const monthKey = `gcv_usage_${new Date().toISOString().slice(0, 7)}`;
+            const maxUsed = Math.max(
+              getMonthlyUsageCount(monthKey),
+              isTursoConfigured() ? await getTursoMonthlyUsage(monthKey) : 0
+            );
+            if (maxUsed < gcvMonthlyLimit) {
+              canCropGcv = true;
+              cropGcvUsed = true;
+              incrementMonthlyUsageCount(monthKey);
+              if (isTursoConfigured()) void incrementTursoMonthlyUsage(monthKey);
+            }
+          }
+
           const canCropLens =
+            !cropGcvUsed &&
             Boolean(serpApiKey) &&
             body.useSerpApiLens !== false &&
             shouldRetryLensWithCrop &&
@@ -2218,13 +2277,15 @@ app.post('/api/identify', async (req, res) => {
 
           const [cropLocal, cropLens, cropSem] = await Promise.all([
             croppedLocalPromise,
-            canCropLens && serpApiKey
-              ? searchWithSerpApiLens({
-                  apiKey: serpApiKey,
-                  imageBase64: croppedB64,
-                  mimeType: 'image/jpeg',
-                })
-              : Promise.resolve(null),
+            canCropGcv && gcvApiKey
+              ? searchWithGoogleCloudVision({ apiKey: gcvApiKey, imageBase64: croppedB64 })
+              : canCropLens && serpApiKey
+                ? searchWithSerpApiLens({
+                    apiKey: serpApiKey,
+                    imageBase64: croppedB64,
+                    mimeType: 'image/jpeg',
+                  })
+                : Promise.resolve(null),
             isTursoConfigured()
               ? embedImageWithGemini(croppedB64, 'image/jpeg', apiKey)
                   .then((vec) =>
@@ -2475,6 +2536,19 @@ app.post('/api/identify', async (req, res) => {
 
     if (!hasRejections && !body.skipLocalMatch) {
       setCachedExactResult(exactCacheKey, result);
+      if (isTursoConfigured() && result.isFalla && result.confidence !== 'baja') {
+        try {
+          const payload = JSON.stringify({
+            result,
+            expiresAt: Date.now() + EXACT_IMAGE_CACHE_TTL_MS,
+          });
+          if (payload.length < 180_000) {
+            void setTursoKv(`cache:${exactCacheKey}`, payload);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
     }
 
     res.json(result);

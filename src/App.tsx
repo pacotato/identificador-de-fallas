@@ -72,6 +72,8 @@ export function App() {
   const [lastAnalyzedHint, setLastAnalyzedHint] = useState('');
   const [useExifHints, setUseExifHints] = useState(true);
   const [lastAnalyzedExif, setLastAnalyzedExif] = useState(true);
+  const [lastAnalyzedLocationKey, setLastAnalyzedLocationKey] = useState('');
+  const [lastAnalyzedSecondaryKey, setLastAnalyzedSecondaryKey] = useState('');
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [errorState, setErrorState] = useState<AppErrorState | null>(null);
@@ -345,6 +347,8 @@ export function App() {
       setResult(identified);
       setLastAnalyzedHint(userHint.trim());
       setLastAnalyzedExif(useExifHints);
+      setLastAnalyzedLocationKey(manualLocation?.commission ?? '');
+      setLastAnalyzedSecondaryKey(secondaryImage ? `${secondaryImage.fileName}:${secondaryImage.base64.length}` : '');
 
       const newEntry: HistoryEntry = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -377,6 +381,8 @@ export function App() {
     setViewingHistory(false);
     setUserHint('');
     setLastAnalyzedHint('');
+    setLastAnalyzedLocationKey('');
+    setLastAnalyzedSecondaryKey('');
     setRejectedCandidates([]);
     setErrorState(null);
   };
@@ -745,8 +751,9 @@ export function App() {
                   !viewingHistory &&
                   (userHint.trim() !== lastAnalyzedHint ||
                     useExifHints !== lastAnalyzedExif ||
-                    Boolean(secondaryImage) ||
-                    Boolean(manualLocation))
+                    (manualLocation?.commission ?? '') !== lastAnalyzedLocationKey ||
+                    (secondaryImage ? `${secondaryImage.fileName}:${secondaryImage.base64.length}` : '') !==
+                      lastAnalyzedSecondaryKey)
                 }
                 userHint={userHint}
                 onUserHintChange={setUserHint}

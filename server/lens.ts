@@ -686,6 +686,36 @@ function stripHtmlTags(text: string): string {
   return text.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
+const GENERIC_VISION_ENTITY_REGEX =
+  /^(facade|statue|sculpture|building|architecture|art|tourism|tourist attraction|street|sky|city|landmark|monument|crowd|people|event|festival|carnival|snapshot|photography|night|day|lighting|urban area|window|balcony|roof|house|town|neighborhood|metropolitan area|public space|plaza|square|spanish|spain|valencia|comunidad valenciana)$/i;
+
+/**
+ * Extracts useful Fallas-specific hint keywords from Cloud Vision `bestGuessLabels` & `webEntities`
+ * (filters out generic terms like "facade", "statue", "tourism").
+ */
+export function extractVisionHintKeywords(
+  web: GoogleCloudVisionWebDetection | undefined
+): string[] {
+  if (!web) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string | undefined) => {
+    const clean = (raw ?? '').trim();
+    if (clean.length < 3 || clean.length > 60) return;
+    if (GENERIC_VISION_ENTITY_REGEX.test(clean)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  for (const label of web.bestGuessLabels ?? []) add(label.label);
+  for (const ent of web.webEntities ?? []) {
+    if ((ent.score ?? 0) >= 0.45) add(ent.description);
+    if (out.length >= 6) break;
+  }
+  return out.slice(0, 6);
+}
+
 /**
  * Converts a Google Cloud Vision `WEB_DETECTION` payload into normalized `LensMatch` candidates.
  */
@@ -718,7 +748,11 @@ export function extractMatchesFromGoogleCloudVision(
   }
 
   const guessLabel = web.bestGuessLabels?.[0]?.label?.trim() || '';
-  for (const item of [...(web.fullMatchingImages ?? []), ...(web.partialMatchingImages ?? [])]) {
+  for (const item of [
+    ...(web.fullMatchingImages ?? []),
+    ...(web.partialMatchingImages ?? []),
+    ...(web.visuallySimilarImages ?? []),
+  ]) {
     const link = item.url?.trim();
     if (!link || seen.has(link) || !/^https?:\/\//i.test(link)) continue;
     if (!isSpecialistFallaUrl(link) && !isArchiveMediaUrl(link)) continue;
@@ -787,6 +821,7 @@ export async function searchWithGoogleCloudVision(params: {
     }
 
     const rawMatches = extractMatchesFromGoogleCloudVision(firstResp?.webDetection);
+    const hintKeywords = extractVisionHintKeywords(firstResp?.webDetection);
     const filtered = await filterAndEnrichLensMatches(rawMatches, 4);
     const fallaOnly = filtered.matches;
     const specialistCount = fallaOnly.filter((m) => m.isSpecialistSource).length;
@@ -798,6 +833,7 @@ export async function searchWithGoogleCloudVision(params: {
         rawCount: 0,
         specialistCount: 0,
         enrichedPages: filtered.enrichedPages,
+        hintKeywords,
       };
     }
 
@@ -807,6 +843,7 @@ export async function searchWithGoogleCloudVision(params: {
       rawCount: fallaOnly.length,
       specialistCount,
       enrichedPages: filtered.enrichedPages,
+      hintKeywords,
     };
   } catch (err) {
     return {

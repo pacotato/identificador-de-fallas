@@ -182,6 +182,13 @@ export async function initTursoAndPullIntoLocalDb(): Promise<{
       sql: `CREATE INDEX IF NOT EXISTS idx_ref_vec
             ON reference_vectors (libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8'))`,
     },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS app_kv (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    },
   ]);
 
   const rows = res?.results?.[1]?.response?.result?.rows ?? [];
@@ -426,6 +433,13 @@ export async function ensureTursoVectorSchema(): Promise<boolean> {
       sql: `CREATE INDEX IF NOT EXISTS idx_ref_vec
             ON reference_vectors (libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8'))`,
     },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS app_kv (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    },
   ]);
   return Boolean(res && !res.results?.[0]?.error && !res.results?.[1]?.error);
 }
@@ -639,4 +653,49 @@ export async function getExistingTursoVectorEntries(): Promise<TursoVectorEntry[
     });
   }
   return entries;
+}
+
+export async function getTursoKv(key: string): Promise<string | null> {
+  if (!isTursoConfigured()) return null;
+  const res = await execTurso([
+    { sql: `SELECT value FROM app_kv WHERE key = ? LIMIT 1`, args: [key] },
+  ]);
+  const cell = res?.results?.[0]?.response?.result?.rows?.[0]?.[0];
+  if (!cell || cell.type === 'null') return null;
+  return cell.value ?? null;
+}
+
+export async function setTursoKv(key: string, value: string): Promise<boolean> {
+  if (!isTursoConfigured()) return false;
+  const res = await execTurso([
+    {
+      sql: `INSERT OR REPLACE INTO app_kv (key, value, updated_at) VALUES (?, ?, ?)`,
+      args: [key, value, new Date().toISOString()],
+    },
+  ]);
+  return Boolean(res && !res.results?.[0]?.error);
+}
+
+export async function getTursoMonthlyUsage(key: string): Promise<number> {
+  const raw = await getTursoKv(key);
+  const parsed = Number(raw ?? '0');
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+}
+
+export async function incrementTursoMonthlyUsage(key: string): Promise<number> {
+  if (!isTursoConfigured()) return 0;
+  const nowIso = new Date().toISOString();
+  const res = await execTurso([
+    {
+      sql: `INSERT INTO app_kv (key, value, updated_at) VALUES (?, '1', ?)
+            ON CONFLICT(key) DO UPDATE SET
+              value = CAST(CAST(value AS INTEGER) + 1 AS TEXT),
+              updated_at = excluded.updated_at`,
+      args: [key, nowIso],
+    },
+    { sql: `SELECT value FROM app_kv WHERE key = ? LIMIT 1`, args: [key] },
+  ]);
+  const raw = res?.results?.[1]?.response?.result?.rows?.[0]?.[0]?.value;
+  const count = Number(raw ?? '0');
+  return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
 }

@@ -75,7 +75,8 @@ export function selectPriorityCandidates(
              OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%municipal%'
              OR lower(COALESCE(section, '') || ' ' || title) LIKE '%especial%'
            ) THEN 1
-           WHEN year IS NOT NULL AND year BETWEEN 1920 AND 1999 AND source != 'valencia_boceto' THEN 2
+           WHEN year IS NOT NULL AND year BETWEEN 1920 AND 1999 AND source != 'valencia_boceto'
+             AND NOT (source = 'bayarri' AND (commission IS NULL OR commission = '') AND (artist IS NULL OR artist = '')) THEN 2
            WHEN year IS NOT NULL AND year < 1920 AND source != 'valencia_boceto' THEN 3
            WHEN source IN ('josesoriano', 'europeana', 'loratpenat') THEN 4
            ELSE 5
@@ -86,7 +87,8 @@ export function selectPriorityCandidates(
            WHEN lower(COALESCE(commission, '') || ' ' || title) LIKE '%ayuntamiento%'
              OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%ajuntament%'
              OR lower(COALESCE(commission, '') || ' ' || title) LIKE '%municipal%' THEN 1
-           WHEN year IS NOT NULL AND year < 2000 AND source != 'valencia_boceto' THEN 2
+           WHEN year IS NOT NULL AND year < 2000 AND source != 'valencia_boceto'
+             AND NOT (source = 'bayarri' AND (commission IS NULL OR commission = '') AND (artist IS NULL OR artist = '')) THEN 2
            WHEN lower(COALESCE(section, '') || ' ' || title) LIKE '%especial%'
              OR source = 'fallasdeespecial' THEN 3
            WHEN lower(COALESCE(section, '')) LIKE '1%'
