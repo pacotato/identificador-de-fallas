@@ -618,8 +618,8 @@ export async function searchWithSerpApiLens(params: {
     let fallaOnly = filtered.matches;
     enrichedTotal += filtered.enrichedPages;
 
-    // Pass B: If pure visual returned 0 Fallas/archive matches, try Fallas-scoped multisearch
-    if (fallaOnly.length === 0) {
+    // Pass B: Scoped multisearch costs a SECOND SerpApi credit — only run when extra calls are explicitly allowed
+    if (fallaOnly.length === 0 && process.env.SERPAPI_ALLOW_EXTRA_CALLS === 'true') {
       const scopedRes = await runLensQuery(params.apiKey, uploadJson.image_id, 'falla valencia');
       if (!scopedRes.error) {
         filtered = await filterAndEnrichLensMatches(scopedRes.rawMatches, 4);
@@ -652,6 +652,167 @@ export async function searchWithSerpApiLens(params: {
       matches: [],
       status: 'error',
       errorMessage: err instanceof Error ? err.message : 'Error de red con SerpApi.',
+      rawCount: 0,
+      specialistCount: 0,
+      enrichedPages: 0,
+    };
+  }
+}
+
+export interface GoogleCloudVisionWebDetection {
+  webEntities?: Array<{ entityId?: string; score?: number; description?: string }>;
+  fullMatchingImages?: Array<{ url?: string; score?: number }>;
+  partialMatchingImages?: Array<{ url?: string; score?: number }>;
+  pagesWithMatchingImages?: Array<{
+    url?: string;
+    score?: number;
+    pageTitle?: string;
+    fullMatchingImages?: Array<{ url?: string; score?: number }>;
+    partialMatchingImages?: Array<{ url?: string; score?: number }>;
+  }>;
+  visuallySimilarImages?: Array<{ url?: string; score?: number }>;
+  bestGuessLabels?: Array<{ label?: string; languageCode?: string }>;
+}
+
+function safeHostnameLabel(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, '');
+  } catch {
+    return 'Web';
+  }
+}
+
+function stripHtmlTags(text: string): string {
+  return text.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Converts a Google Cloud Vision `WEB_DETECTION` payload into normalized `LensMatch` candidates.
+ */
+export function extractMatchesFromGoogleCloudVision(
+  web: GoogleCloudVisionWebDetection | undefined
+): LensMatch[] {
+  if (!web) return [];
+  const rawMatches: LensMatch[] = [];
+  const seen = new Set<string>();
+
+  for (const page of web.pagesWithMatchingImages ?? []) {
+    const link = page.url?.trim();
+    if (!link || seen.has(link) || !/^https?:\/\//i.test(link)) continue;
+    seen.add(link);
+    const title = stripHtmlTags(page.pageTitle ?? '') || safeHostnameLabel(link);
+    const hasFull = (page.fullMatchingImages?.length ?? 0) > 0;
+    const thumbnail =
+      page.fullMatchingImages?.[0]?.url?.trim() ||
+      page.partialMatchingImages?.[0]?.url?.trim() ||
+      undefined;
+    rawMatches.push({
+      title,
+      link,
+      source: safeHostnameLabel(link),
+      thumbnail,
+      isExactMatch: hasFull,
+      isSpecialistSource: isSpecialistFallaUrl(link),
+    });
+    if (rawMatches.length >= 25) return rawMatches;
+  }
+
+  const guessLabel = web.bestGuessLabels?.[0]?.label?.trim() || '';
+  for (const item of [...(web.fullMatchingImages ?? []), ...(web.partialMatchingImages ?? [])]) {
+    const link = item.url?.trim();
+    if (!link || seen.has(link) || !/^https?:\/\//i.test(link)) continue;
+    if (!isSpecialistFallaUrl(link) && !isArchiveMediaUrl(link)) continue;
+    seen.add(link);
+    rawMatches.push({
+      title: guessLabel || safeHostnameLabel(link),
+      link,
+      source: safeHostnameLabel(link),
+      thumbnail: link,
+      isExactMatch: Boolean(web.fullMatchingImages?.includes(item)),
+      isSpecialistSource: isSpecialistFallaUrl(link),
+    });
+    if (rawMatches.length >= 30) break;
+  }
+
+  return rawMatches;
+}
+
+/**
+ * Official Google Cloud Vision API `WEB_DETECTION` reverse image search.
+ * Separate free tier: 1,000 units/month (1 request = 1 unit since we only request WEB_DETECTION).
+ */
+export async function searchWithGoogleCloudVision(params: {
+  apiKey: string;
+  imageBase64: string;
+}): Promise<LensSearchResult> {
+  try {
+    const cleanBase64 = params.imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    const rawBuffer = Buffer.from(cleanBase64, 'base64');
+    const resizedBuffer = await ensureUnderSerpApiSizeLimit(rawBuffer);
+
+    const endpoint = `https://vision.googleapis.com/v1/images:annotate?key=${encodeURIComponent(params.apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requests: [
+          {
+            image: { content: resizedBuffer.toString('base64') },
+            features: [{ type: 'WEB_DETECTION', maxResults: 15 }],
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(18000),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as {
+      responses?: Array<{
+        webDetection?: GoogleCloudVisionWebDetection;
+        error?: { message?: string };
+      }>;
+      error?: { message?: string };
+    };
+
+    const firstResp = json.responses?.[0];
+    const apiErr = json.error?.message || firstResp?.error?.message;
+    if (!res.ok || apiErr) {
+      return {
+        matches: [],
+        status: 'error',
+        errorMessage: apiErr || `Error en Google Cloud Vision (HTTP ${res.status})`,
+        rawCount: 0,
+        specialistCount: 0,
+        enrichedPages: 0,
+      };
+    }
+
+    const rawMatches = extractMatchesFromGoogleCloudVision(firstResp?.webDetection);
+    const filtered = await filterAndEnrichLensMatches(rawMatches, 4);
+    const fallaOnly = filtered.matches;
+    const specialistCount = fallaOnly.filter((m) => m.isSpecialistSource).length;
+
+    if (fallaOnly.length === 0) {
+      return {
+        matches: [],
+        status: 'no_matches',
+        rawCount: 0,
+        specialistCount: 0,
+        enrichedPages: filtered.enrichedPages,
+      };
+    }
+
+    return {
+      matches: fallaOnly,
+      status: 'ok',
+      rawCount: fallaOnly.length,
+      specialistCount,
+      enrichedPages: filtered.enrichedPages,
+    };
+  } catch (err) {
+    return {
+      matches: [],
+      status: 'error',
+      errorMessage: err instanceof Error ? err.message : 'Error de red con Google Cloud Vision.',
       rawCount: 0,
       specialistCount: 0,
       enrichedPages: 0,

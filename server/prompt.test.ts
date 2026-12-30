@@ -15,6 +15,8 @@ import {
   findRejectedGalleryUrlsForFalla,
   findVerifiedCommunityMatches,
   getDb,
+  getMonthlyUsageCount,
+  incrementMonthlyUsageCount,
   isMonochromeOrSepiaColorVec,
   listReferenceImages,
   loadSeedSnapshotIfEmpty,
@@ -32,6 +34,7 @@ import {
 } from './valencia-names.js';
 import {
   buildDetectiveWebQueries,
+  extractMatchesFromGoogleCloudVision,
   extractPhotosFromArticleHtml,
   isArchiveMediaUrl,
   isArchiveOrExactCandidate,
@@ -1091,4 +1094,37 @@ test('computeMultiVisualSignaturesFromBuffer produces valid dHash, vHash, topHas
   assert.match(sig.vHash, /^[0-9a-f]{16}$/);
   assert.match(sig.topHash, /^[0-9a-f]{16}$/);
   assert.equal(sig.colorVec.length, 192);
+});
+
+test('extractMatchesFromGoogleCloudVision maps pages & archive matches cleanly', () => {
+  const matches = extractMatchesFromGoogleCloudVision({
+    bestGuessLabels: [{ label: 'falla valencia luna antigua' }],
+    pagesWithMatchingImages: [
+      {
+        url: 'https://www.bdfallas.com/falla/1995/plaza-del-pilar',
+        pageTitle: '<b>Falla</b> Plaza del Pilar 1995',
+        fullMatchingImages: [{ url: 'https://www.bdfallas.com/img/pilar95.jpg' }],
+      },
+    ],
+    partialMatchingImages: [
+      { url: 'https://www.rtve.es/play/videos/no-do/fallas-1962/12345/' },
+      { url: 'https://unrelated-blog.example/cat.jpg' },
+    ],
+  });
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].title, 'Falla Plaza del Pilar 1995');
+  assert.equal(matches[0].isExactMatch, true);
+  assert.equal(matches[0].isSpecialistSource, true);
+  assert.equal(matches[1].link, 'https://www.rtve.es/play/videos/no-do/fallas-1962/12345/');
+});
+
+test('monthly usage counters increment cleanly in SQLite meta table', () => {
+  const key = '__test_gcv_usage_counter__';
+  const db = getDb();
+  db.prepare('DELETE FROM meta WHERE key = ?').run(key);
+  assert.equal(getMonthlyUsageCount(key), 0);
+  assert.equal(incrementMonthlyUsageCount(key), 1);
+  assert.equal(incrementMonthlyUsageCount(key), 2);
+  assert.equal(getMonthlyUsageCount(key), 2);
+  db.prepare('DELETE FROM meta WHERE key = ?').run(key);
 });

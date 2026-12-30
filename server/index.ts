@@ -32,6 +32,8 @@ import {
   findVisualArchiveMatches,
   getCommunityStats,
   getDatabaseStats,
+  getMonthlyUsageCount,
+  incrementMonthlyUsageCount,
   listArchivedFallas,
   listReferenceImages,
   loadSeedSnapshotIfEmptyAsync,
@@ -52,6 +54,7 @@ import {
   findGalleryPhotosForFalla,
   isSafePublicImageUrl,
   searchFallasWebWithSerpApi,
+  searchWithGoogleCloudVision,
   searchWithSerpApiLens,
 } from './lens.js';
 import {
@@ -1790,6 +1793,14 @@ app.post('/api/identify', async (req, res) => {
     // candidate (>=78% cosine) is visually confirmed side-by-side by Gemini as same_monument,
     // we return immediately and save the monthly SerpApi Google Lens quota (250/mo)!
     const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
+    const gcvApiKey =
+      req.header('x-gcv-key')?.trim() || process.env.GOOGLE_CLOUD_VISION_API_KEY?.trim();
+    const gcvMonthlyLimit = Math.max(
+      0,
+      Number.isFinite(Number(process.env.GCV_MONTHLY_LIMIT))
+        ? Number(process.env.GCV_MONTHLY_LIMIT)
+        : 950
+    );
     const allowExtraSerpApi = process.env.SERPAPI_ALLOW_EXTRA_CALLS === 'true';
     const serpApiMaxCalls = Math.max(
       0,
@@ -1837,15 +1848,44 @@ app.post('/api/identify', async (req, res) => {
             .catch(() => ({ used: false, matches: [] }))
         : Promise.resolve({ used: false, matches: [] });
 
-    const runLensSearch = (): Promise<LensSearchResult> => {
-      if (!serpApiKey || body.useSerpApiLens === false || serpApiCallsUsed >= serpApiMaxCalls) {
-        return Promise.resolve({
+    const runLensSearch = async (): Promise<LensSearchResult> => {
+      if (body.useSerpApiLens === false) {
+        return {
           matches: [],
           status: 'skipped',
           rawCount: 0,
           specialistCount: 0,
           enrichedPages: 0,
-        });
+        };
+      }
+
+      // Priority 1: Official Google Cloud Vision WEB_DETECTION (1,000 free/month, hard-capped at GCV_MONTHLY_LIMIT=950)
+      if (gcvApiKey && gcvMonthlyLimit > 0) {
+        const monthKey = `gcv_usage_${new Date().toISOString().slice(0, 7)}`;
+        if (getMonthlyUsageCount(monthKey) < gcvMonthlyLimit) {
+          incrementMonthlyUsageCount(monthKey);
+          const gcvRes = await searchWithGoogleCloudVision({
+            apiKey: gcvApiKey,
+            imageBase64: body.lensImageBase64 || cleanBase64,
+          });
+          if (gcvRes.status === 'ok' && gcvRes.matches.length > 0) {
+            return gcvRes;
+          }
+          if (!serpApiKey || serpApiCallsUsed >= serpApiMaxCalls) {
+            return gcvRes;
+          }
+        }
+      }
+
+      // Priority 2: SerpApi Google Lens fallback (strictly capped at SERPAPI_MAX_CALLS_PER_IDENTIFY=1)
+      if (!serpApiKey || serpApiCallsUsed >= serpApiMaxCalls) {
+        return {
+          matches: [],
+          status: 'skipped',
+          rawCount: 0,
+          specialistCount: 0,
+          enrichedPages: 0,
+        };
       }
       serpApiCallsUsed++;
       return searchWithSerpApiLens({
@@ -1861,7 +1901,7 @@ app.post('/api/identify', async (req, res) => {
     const tryTursoFirst =
       Boolean(apiKey) &&
       isTursoConfigured() &&
-      Boolean(serpApiKey) &&
+      Boolean(serpApiKey || gcvApiKey) &&
       body.useSerpApiLens !== false &&
       !hasRejections &&
       !body.skipLocalMatch;

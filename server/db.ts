@@ -3343,3 +3343,25 @@ export function findRejectedGalleryUrlsForFalla(
   }
   return blocked;
 }
+
+/**
+ * Reads an integer monthly counter stored in the `meta` table (e.g., `gcv_usage_2026-12`).
+ */
+export function getMonthlyUsageCount(key: string): number {
+  const db = getDb();
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  const parsed = Number(row?.value ?? '0');
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+}
+
+/**
+ * Atomically increments an integer monthly counter stored in the `meta` table and returns the new value.
+ */
+export function incrementMonthlyUsageCount(key: string): number {
+  const db = getDb();
+  const next = getMonthlyUsageCount(key) + 1;
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, String(next));
+  return next;
+}
