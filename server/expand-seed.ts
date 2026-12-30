@@ -2,13 +2,17 @@ import 'dotenv/config';
 import { exportSeedSnapshot, getDatabaseStats, loadSeedSnapshotIfEmpty } from './db.js';
 import {
   indexBDFallas,
+  indexCendraDigitalByYears,
   indexCendraDigitalFallas,
   indexDistritoFallas,
   indexFallasComJcf,
+  indexFallasVlc,
+  indexFallersEs,
   indexFlickrFallas,
   indexFlickrWithApiKey,
   indexHablemosDeFallas,
   indexOpenverseFlickrFallas,
+  indexTotFalles,
   indexWikimediaCommonsDeepSearch,
   indexWikimediaCommonsFallas,
   repairExistingBDFallasMetadata,
@@ -91,6 +95,34 @@ async function main() {
     console.log(`Indexing Hablemos de Fallas (up to +${hdfLimit})...`);
     const hdf = await indexHablemosDeFallas(hdfLimit);
     console.log(`Hablemos de Fallas done: +${hdf.added} added (${hdf.processed} processed)`);
+  }
+
+  const cendraYrLimit = Number(process.env.CENDRA_YR_LIMIT ?? 0);
+  if (cendraYrLimit > 0) {
+    console.log(`Indexing Cendra Digital 2019–2026 archives (up to +${cendraYrLimit})...`);
+    const cy = await indexCendraDigitalByYears(cendraYrLimit);
+    console.log(`Cendra 2019–2026 done: +${cy.added} added (${cy.processed} processed)`);
+  }
+
+  const tfLimit = Number(process.env.TOTFALLES_LIMIT ?? 0);
+  if (tfLimit > 0) {
+    console.log(`Indexing TotFalles 2007–2017 Grandes & Infantiles (up to +${tfLimit})...`);
+    const tf = await indexTotFalles(tfLimit);
+    console.log(`TotFalles done: +${tf.added} added (${tf.processed} processed)`);
+  }
+
+  const fvlcLimit = Number(process.env.FALLASVLC_LIMIT ?? 0);
+  if (fvlcLimit > 0) {
+    console.log(`Indexing Fallas VLC 2013–2025 (up to +${fvlcLimit})...`);
+    const fv = await indexFallasVlc(fvlcLimit);
+    console.log(`Fallas VLC done: +${fv.added} added (${fv.processed} processed)`);
+  }
+
+  const fallersLimit = Number(process.env.FALLERS_LIMIT ?? 0);
+  if (fallersLimit > 0) {
+    console.log(`Indexing Fallers.es (up to +${fallersLimit})...`);
+    const fa = await indexFallersEs(fallersLimit);
+    console.log(`Fallers.es done: +${fa.added} added (${fa.processed} processed)`);
   }
 
   const flickrKey = process.env.FLICKR_API_KEY?.trim();

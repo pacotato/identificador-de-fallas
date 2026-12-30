@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -1806,7 +1807,13 @@ export function findReferenceGalleryByMetadata(
                       ? 'Junta Central Fallera'
                       : r.source === 'hablemosdefallas'
                         ? 'Hablemos de Fallas'
-                        : 'Open Data València',
+                        : r.source === 'totfalles'
+                          ? 'TotFalles'
+                          : r.source === 'fallasvlc'
+                            ? 'Fallas VLC'
+                            : r.source === 'fallers'
+                              ? 'Fallers'
+                              : 'Open Data València',
       });
     }
   }
@@ -2158,6 +2165,147 @@ export function loadSeedSnapshotIfEmpty(): boolean {
   } catch (err) {
     db.exec('ROLLBACK');
     console.warn('[Identificador de Fallas Seed] Error cargando snapshot:', err);
+    return false;
+  }
+}
+
+/**
+ * True constant-RAM streaming seed loader for Render Free (512MB):
+ * pipes `createReadStream -> createGunzip -> readline` (~64 KB buffer regardless of catalog size,
+ * scaling effortlessly to 60,000-100,000+ images!). Falls back to sync loader for legacy JSON files.
+ */
+export async function loadSeedSnapshotIfEmptyAsync(): Promise<boolean> {
+  if (!fs.existsSync(seedPath)) return false;
+
+  const stats = getDatabaseStats();
+  if (stats.officialCount > 0 && stats.historicalCount > 0 && stats.referenceTotal > 0) {
+    return false;
+  }
+
+  const db = getDb();
+  const nowIso = new Date().toISOString();
+
+  const insOff = db.prepare(`
+    INSERT OR IGNORE INTO official_catalog (
+      id, censo_id, category, year, commission, artist, motto, section,
+      founding_year, boceto_url, lat, lng, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insHist = db.prepare(`
+    INSERT OR IGNORE INTO historical_fallas (
+      id, year, commission, artist, motto, category, section, award, source_url, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insRef = db.prepare(`
+    INSERT OR IGNORE INTO reference_images (
+      id, source, title, year, commission, artist, motto, category, section,
+      page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const gunzip = zlib.createGunzip();
+  const stream = fs.createReadStream(seedPath).pipe(gunzip);
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+
+  let sawFirstLine = false;
+  let isLegacyFormat = false;
+  let inTx = false;
+
+  try {
+    for await (const line of rl) {
+      if (!line) continue;
+      if (!sawFirstLine) {
+        sawFirstLine = true;
+        if (!line.startsWith('{"t":"meta"')) {
+          isLegacyFormat = true;
+          rl.close();
+          stream.destroy();
+          break;
+        }
+        db.exec('BEGIN');
+        inTx = true;
+      }
+
+      const rec = JSON.parse(line) as {
+        t?: string;
+        exportedAt?: string;
+        r?: unknown[];
+      };
+
+      if (rec.t === 'meta' && rec.exportedAt && stats.officialCount === 0) {
+        db.prepare(
+          `INSERT OR REPLACE INTO meta (key, value) VALUES ('last_official_sync', ?)`
+        ).run(rec.exportedAt);
+      } else if (rec.t === 'off' && stats.officialCount === 0 && Array.isArray(rec.r)) {
+        const r = rec.r;
+        insOff.run(
+          String(r[0]),
+          Number(r[1]),
+          String(r[2]),
+          r[3] == null ? null : Number(r[3]),
+          String(r[4]),
+          r[5] == null ? null : String(r[5]),
+          r[6] == null ? null : String(r[6]),
+          r[7] == null ? null : String(r[7]),
+          r[8] == null ? null : Number(r[8]),
+          r[9] == null ? null : String(r[9]),
+          r[10] == null ? null : Number(r[10]),
+          r[11] == null ? null : Number(r[11]),
+          String(r[12] ?? nowIso)
+        );
+      } else if (rec.t === 'hist' && stats.historicalCount === 0 && Array.isArray(rec.r)) {
+        const r = rec.r;
+        insHist.run(
+          String(r[0]),
+          Number(r[1]),
+          String(r[2]),
+          r[3] == null ? null : String(r[3]),
+          r[4] == null ? null : String(r[4]),
+          String(r[5] ?? 'grande'),
+          r[6] == null ? null : String(r[6]),
+          r[7] == null ? null : String(r[7]),
+          String(r[8] ?? ''),
+          String(r[9] ?? nowIso)
+        );
+      } else if (rec.t === 'ref' && stats.referenceTotal === 0 && Array.isArray(rec.r)) {
+        const r = rec.r;
+        insRef.run(
+          String(r[0]),
+          String(r[1]),
+          String(r[2]),
+          r[3] == null ? null : Number(r[3]),
+          r[4] == null ? null : String(r[4]),
+          r[5] == null ? null : String(r[5]),
+          r[6] == null ? null : String(r[6]),
+          String(r[7] ?? 'grande'),
+          r[8] == null ? null : String(r[8]),
+          String(r[9] ?? ''),
+          String(r[10] ?? ''),
+          r[11] == null ? null : Number(r[11]),
+          r[12] == null ? null : Number(r[12]),
+          String(r[13] ?? ''),
+          String(r[14] ?? '[]'),
+          String(r[15] ?? nowIso)
+        );
+      }
+    }
+
+    if (isLegacyFormat) {
+      return loadSeedSnapshotIfEmpty();
+    }
+    if (inTx) {
+      db.exec('COMMIT');
+    }
+    return sawFirstLine;
+  } catch (err) {
+    if (inTx) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback error
+      }
+    }
+    console.warn('[Identificador de Fallas Seed] Error cargando snapshot en streaming:', err);
     return false;
   }
 }

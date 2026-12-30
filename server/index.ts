@@ -31,7 +31,7 @@ import {
   getDatabaseStats,
   listArchivedFallas,
   listReferenceImages,
-  loadSeedSnapshotIfEmpty,
+  loadSeedSnapshotIfEmptyAsync,
   recordCommunityConfirmation,
   recordCommunityRejection,
   recordGalleryPhotoRejection,
@@ -302,7 +302,13 @@ function buildReferenceCatalogIdentification(
                 ? 'Junta Central Fallera'
                 : match.source === 'hablemosdefallas'
                   ? 'Hablemos de Fallas'
-                  : 'Wikimedia Commons';
+                  : match.source === 'totfalles'
+                    ? 'TotFalles'
+                    : match.source === 'fallasvlc'
+                      ? 'Fallas VLC'
+                      : match.source === 'fallers'
+                        ? 'Fallers'
+                        : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -352,7 +358,13 @@ function buildReferenceCatalogIdentification(
                     ? 'Junta Central Fallera'
                     : m.source === 'hablemosdefallas'
                       ? 'Hablemos de Fallas'
-                      : 'Wikimedia Commons',
+                      : m.source === 'totfalles'
+                        ? 'TotFalles'
+                        : m.source === 'fallasvlc'
+                          ? 'Fallas VLC'
+                          : m.source === 'fallers'
+                            ? 'Fallers'
+                            : 'Wikimedia Commons',
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
@@ -880,7 +892,10 @@ app.get('/api/database/references', (req, res) => {
     rawSource === 'bdfallas' ||
     rawSource === 'distritofallas' ||
     rawSource === 'fallascom' ||
-    rawSource === 'hablemosdefallas'
+    rawSource === 'hablemosdefallas' ||
+    rawSource === 'totfalles' ||
+    rawSource === 'fallasvlc' ||
+    rawSource === 'fallers'
       ? rawSource
       : undefined;
   const records = listReferenceImages(q, limit, source).map((rec) => ({
@@ -1712,58 +1727,62 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-// Instant seed load for ephemeral hosts like Render Free (restores 1,100+ visual refs & 990+ catalogs in <1s)
-if (loadSeedSnapshotIfEmpty()) {
-  const seeded = getDatabaseStats();
-  console.log(
-    `[Identificador de Fallas Seed] Base pre-indexada cargada: ${seeded.referenceTotal} imágenes, ${seeded.officialCount} Open Data, ${seeded.historicalCount} históricas.`
-  );
-}
-
-// Auto-seed Official València Open Data & Wikipedia Historical Fallas in background if still empty
-const initialStats = getDatabaseStats();
-if (initialStats.officialCount === 0) {
-  syncValenciaOpenData()
-    .then((stats) => {
-      console.log(
-        `[Identificador de Fallas OpenData] Catálogo oficial sincronizado: ${stats.officialCount} fallas.`
-      );
-    })
-    .catch((err) => {
-      console.warn(
-        `[Identificador de Fallas OpenData] Aviso: ${err instanceof Error ? err.message : String(err)}`
-      );
-    });
-}
-if (initialStats.historicalCount === 0) {
-  syncWikipediaHistoricalCatalog()
-    .then((res) => {
-      console.log(
-        `[Identificador de Fallas Histórico] Catálogo histórico Wikipedia sincronizado: ${res.imported} fallas (1887–2026).`
-      );
-    })
-    .catch((err) => {
-      console.warn(
-        `[Identificador de Fallas Histórico] Aviso: ${err instanceof Error ? err.message : String(err)}`
-      );
-    });
-}
-
-// Pull persisted verified community confirmations from Turso cloud (if configured)
-initTursoAndPullIntoLocalDb()
-  .then((res) => {
-    if (res.enabled) {
-      console.log(
-        `[Identificador de Fallas Turso] Persistencia en la nube activa (${res.pulledConfirmations} confirmaciones cargadas).`
-      );
-    }
-  })
-  .catch((err) => {
-    console.warn(
-      `[Identificador de Fallas Turso] Aviso: ${err instanceof Error ? err.message : String(err)}`
+async function bootstrap(): Promise<void> {
+  // Constant-RAM streaming seed load for ephemeral hosts like Render Free (512MB)
+  if (await loadSeedSnapshotIfEmptyAsync()) {
+    const seeded = getDatabaseStats();
+    console.log(
+      `[Identificador de Fallas Seed] Base pre-indexada cargada (streaming): ${seeded.referenceTotal} imágenes, ${seeded.officialCount} Open Data, ${seeded.historicalCount} históricas.`
     );
-  });
+  }
 
-app.listen(PORT, () => {
-  console.log(`[Identificador de Fallas API] Servidor escuchando en http://localhost:${PORT}`);
-});
+  // Auto-seed Official València Open Data & Wikipedia Historical Fallas in background if still empty
+  const initialStats = getDatabaseStats();
+  if (initialStats.officialCount === 0) {
+    syncValenciaOpenData()
+      .then((stats) => {
+        console.log(
+          `[Identificador de Fallas OpenData] Catálogo oficial sincronizado: ${stats.officialCount} fallas.`
+        );
+      })
+      .catch((err) => {
+        console.warn(
+          `[Identificador de Fallas OpenData] Aviso: ${err instanceof Error ? err.message : String(err)}`
+        );
+      });
+  }
+  if (initialStats.historicalCount === 0) {
+    syncWikipediaHistoricalCatalog()
+      .then((res) => {
+        console.log(
+          `[Identificador de Fallas Histórico] Catálogo histórico Wikipedia sincronizado: ${res.imported} fallas (1887–2026).`
+        );
+      })
+      .catch((err) => {
+        console.warn(
+          `[Identificador de Fallas Histórico] Aviso: ${err instanceof Error ? err.message : String(err)}`
+        );
+      });
+  }
+
+  // Pull persisted verified community confirmations & rejections from Turso cloud (if configured)
+  initTursoAndPullIntoLocalDb()
+    .then((res) => {
+      if (res.enabled) {
+        console.log(
+          `[Identificador de Fallas Turso] Persistencia en la nube activa (${res.pulledConfirmations} confirmaciones cargadas).`
+        );
+      }
+    })
+    .catch((err) => {
+      console.warn(
+        `[Identificador de Fallas Turso] Aviso: ${err instanceof Error ? err.message : String(err)}`
+      );
+    });
+
+  app.listen(PORT, () => {
+    console.log(`[Identificador de Fallas API] Servidor escuchando en http://localhost:${PORT}`);
+  });
+}
+
+void bootstrap();

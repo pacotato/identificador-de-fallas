@@ -11,7 +11,10 @@ export type ReferenceSource =
   | 'bdfallas'
   | 'distritofallas'
   | 'fallascom'
-  | 'hablemosdefallas';
+  | 'hablemosdefallas'
+  | 'totfalles'
+  | 'fallasvlc'
+  | 'fallers';
 
 export type MatchSource =
   | 'local_archive'
