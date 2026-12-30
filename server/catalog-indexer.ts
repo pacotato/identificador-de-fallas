@@ -4834,3 +4834,142 @@ export async function indexEuropeanaHistoricalFallas(maxNewImages = 150): Promis
     progress.running = false;
   }
 }
+
+/**
+ * Indexes historical monuments (1963–2027, Grande & Infantil) from Falla Lo Rat Penat
+ * (strictly filtering to alt="Falla mayor|infantil ..." so portraits are never indexed).
+ */
+export async function indexFallaLoRatPenat(maxNewImages = 300): Promise<{
+  stats: DatabaseStats;
+  added: number;
+  processed: number;
+}> {
+  if (progress.running) {
+    throw new Error('Ya hay una indexación de catálogo en curso. Espera a que termine.');
+  }
+
+  const existingIds = getExistingReferenceIds('loratpenat');
+  progress = {
+    running: true,
+    source: 'loratpenat',
+    processed: 0,
+    total: 65,
+    added: 0,
+    lastMessage: 'Descargando índice histórico de Falla Lo Rat Penat (1963–2027)…',
+  };
+
+  try {
+    const smRes = await fetch('https://fallaloratpenat.com/sitemap.xml', {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!smRes.ok) {
+      throw new Error(`Lo Rat Penat sitemap HTTP ${smRes.status}`);
+    }
+    const smXml = await smRes.text();
+    const yearUrls = Array.from(
+      new Set(
+        Array.from(
+          smXml.matchAll(/<loc>(https:\/\/fallaloratpenat\.com\/monumentos\/\d{4})<\/loc>/g),
+          (m) => m[1]
+        )
+      )
+    ).sort();
+
+    progress.total = yearUrls.length;
+
+    await runWithConcurrency(
+      yearUrls,
+      4,
+      async (pageUrl) => {
+        progress.processed += 1;
+        const yearMatch = pageUrl.match(/\/(\d{4})$/);
+        if (!yearMatch) return;
+        const year = Number(yearMatch[1]);
+
+        try {
+          const res = await fetch(pageUrl, {
+            headers: { 'User-Agent': USER_AGENT },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!res.ok) return;
+          const html = await res.text();
+          const plain = decodeHtmlEntities(
+            html
+              .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+              .replace(/<[^>]+>/g, ' ')
+          );
+
+          const imgTags =
+            html.match(/<img[^>]+storage\.googleapis\.com\/fallaloratpenat-archivos\/[^>]+>/gi) ?? [];
+          const seenSrc = new Set<string>();
+
+          for (const tag of imgTags) {
+            if (progress.added >= maxNewImages) break;
+            const altMatch = tag.match(/alt=["']([^"']*)["']/i);
+            const srcMatch = tag.match(/src=["']([^"']+)["']/i);
+            const alt = decodeHtmlEntities(altMatch?.[1] ?? '').trim();
+            const src = srcMatch?.[1]?.trim() ?? '';
+            if (!src || seenSrc.has(src)) continue;
+            // STRICTLY accept only monument photos (never Presidente / Fallera Mayor portraits)
+            if (!/^falla\s+(mayor|infantil)\b/i.test(alt)) continue;
+            seenSrc.add(src);
+
+            const isInfantil = /^falla\s+infantil\b/i.test(alt);
+            const category: FallaCategory = isInfantil ? 'infantil' : 'grande';
+            const id = `lrp-${year}-${isInfantil ? 'i' : 'g'}`;
+            if (existingIds.has(id)) continue;
+
+            const mottoMatch = alt.match(/[«"“]([^»"”]{2,100})[»"”]/);
+            const rawMotto = mottoMatch?.[1]?.trim() ?? null;
+            const motto = rawMotto && !/^sin\s+datos$/i.test(rawMotto) ? rawMotto : null;
+
+            const sectionBlock = isInfantil
+              ? plain.match(/Falla infantil[\s\S]{0,220}/i)?.[0] ?? ''
+              : plain.match(/Falla mayor[\s\S]{0,220}/i)?.[0] ?? '';
+            const artistMatch = sectionBlock.match(/Artista\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÀÈÌÒÙáéíóúàèìòùñçÇ.' -]{2,55}?)(?=\s+(?:Premios|Falla|Máximos|×|$))/);
+            const secMatch = sectionBlock.match(/Sección\s+([0-9ªA-Za-z ]{1,25}?)(?=\s+(?:Artista|Premios|Falla|×|$))/);
+            const artist = artistMatch?.[1]?.trim() || null;
+            const section = secMatch?.[1]?.trim() || null;
+
+            const buf = await fetchImageBuffer(src);
+            if (!buf) continue;
+            try {
+              const sig = await computeVisualSignatureFromBuffer(buf);
+              existingIds.add(id);
+              upsertReferenceImage({
+                id,
+                source: 'loratpenat',
+                title: `Lo Rat Penat ${year}${isInfantil ? ' (Infantil)' : ''}${motto ? ` — ${motto}` : ''}`,
+                year,
+                commission: 'Lo Rat Penat',
+                artist,
+                motto,
+                category,
+                section,
+                pageUrl,
+                thumbUrl: src,
+                lat: null,
+                lng: null,
+                visualSignature: sig,
+              });
+              progress.added += 1;
+            } catch {
+              // skip corrupt frame
+            }
+          }
+        } catch {
+          // ignore slow year page
+        }
+      },
+      40
+    );
+
+    const stats = getDatabaseStats();
+    progress.lastMessage = `Falla Lo Rat Penat indexada: +${progress.added} monumentos históricos (total: ${stats.referenceTotal}).`;
+    return { stats, added: progress.added, processed: progress.processed };
+  } finally {
+    progress.running = false;
+  }
+}

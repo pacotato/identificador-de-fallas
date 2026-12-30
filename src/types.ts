@@ -21,7 +21,8 @@ export type ReferenceSource =
   | 'fallasdeespecial'
   | 'gremioartistas'
   | 'josesoriano'
-  | 'europeana';
+  | 'europeana'
+  | 'loratpenat';
 
 export type MatchSource =
   | 'local_archive'

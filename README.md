@@ -7,7 +7,7 @@ Aplicación web full-stack (React + Vite + Express + TypeScript + SQLite nativo 
 ## Arquitectura de reconocimiento gratuito
 
 1. **Banco visual y catálogos pre-indexados en SQLite (`seed/identificador-de-fallas-seed.json.gz`, carga streaming < 70 MB RAM) — 0 tokens**
-   - **56.238 imágenes indexadas** (**38.813 Fallas Grandes** + **17.425 Fallas Infantiles**, repartidas en **16 fuentes públicas**, incluyendo **6.358 imágenes anteriores a 2000** y **3.496 anteriores a 1980**) con firmas visuales (`dHash` + descriptor espacial RGB):
+   - **56.361 imágenes indexadas** (**38.876 Fallas Grandes** + **17.485 Fallas Infantiles**, repartidas en **17 fuentes públicas**, incluyendo **6.426 imágenes anteriores a 2000** y **3.524 anteriores a 1980**) con firmas visuales (`dHash` + descriptor espacial RGB):
      - **23.288** fichas completas y fotografías reales de **BDFallas** (100% del archivo + **+2.086** fotos multi-ángulo de galerías históricas 1933–1999).
      - **11.020** fotografías reales de **Wikimedia Commons** (100% de categorías, *Falles infantils*, 1.204 carpetas `Falla *`, 219 carpetas `Plantà *`, *Ninots*, *Museu Faller*, años 1908–2026 y búsqueda profunda; limpieza automática de falsos positivos geológicos).
      - **7.428** fotografías y bocetos de **Cendra Digital** (5.649 Grandes + 1.779 Infantiles, archivo 2010–2026).
@@ -20,6 +20,7 @@ Aplicación web full-stack (React + Vite + Express + TypeScript + SQLite nativo 
      - **593** fotografías públicas de **Flickr / Openverse**.
      - **261** monumentos y bocetos de València de **Hablemos de Fallas**.
      - **203** monumentos de **Fallas VLC** (2013–2025).
+     - **123** monumentos históricos de **Falla Lo Rat Penat** (1963–2027: 63 Grandes + 60 Infantiles, sin retratos).
      - **107** monumentos e históricos de **Fallers**.
      - **94** monumentos de la **Federación de Fallas de Sección Especial**.
      - **57** postales y fotografías patrimoniales de **Europeana** (1902–1990).

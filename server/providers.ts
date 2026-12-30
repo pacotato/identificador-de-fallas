@@ -458,12 +458,17 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
  * Generates a 512-dimensional L2-normalized multimodal image embedding using Gemini Embedding 2
  * (100% free tier on Google AI Studio). Used for angle-invariant semantic vector search in Turso.
  */
+// Circuit breaker so an exhausted free-tier embedding quota (HTTP 429) doesn't
+// add wasted latency on every user upload until the cooldown expires.
+let embeddingCooldownUntilMs = 0;
+
 export async function embedImageWithGemini(
   imageBase64: string,
   mimeType: string,
   apiKey: string
 ): Promise<number[] | null> {
   if (!apiKey || !imageBase64) return null;
+  if (Date.now() < embeddingCooldownUntilMs) return null;
 
   let cleanB64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
   let finalMime = mimeType || 'image/jpeg';
@@ -500,6 +505,10 @@ export async function embedImageWithGemini(
         signal: AbortSignal.timeout(10000),
       });
       if (res.status === 404) continue;
+      if (res.status === 429) {
+        embeddingCooldownUntilMs = Date.now() + 5 * 60_000;
+        return null;
+      }
       if (!res.ok) return null;
 
       const data = (await res.json()) as { embedding?: { values?: number[] } };

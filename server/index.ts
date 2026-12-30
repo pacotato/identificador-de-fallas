@@ -66,6 +66,7 @@ import {
   verifyAndAttachVisualCandidates,
 } from './providers.js';
 import { localizeCommissionName } from './valencia-names.js';
+import { computeVisualSignatureFromBuffer } from './visual.js';
 import type {
   AnalysisDiagnostics,
   ArchivedFalla,
@@ -328,7 +329,9 @@ function buildReferenceCatalogIdentification(
                                     ? 'Archivo Soriano Izquierdo'
                                     : match.source === 'europeana'
                                       ? 'Europeana'
-                                      : 'Wikimedia Commons';
+                                      : match.source === 'loratpenat'
+                                        ? 'Falla Lo Rat Penat'
+                                        : 'Wikimedia Commons';
 
   return {
     isFalla: true,
@@ -398,7 +401,9 @@ function buildReferenceCatalogIdentification(
                                         ? 'Archivo Soriano Izquierdo'
                                         : m.source === 'europeana'
                                           ? 'Europeana'
-                                          : 'Wikimedia Commons',
+                                          : m.source === 'loratpenat'
+                                            ? 'Falla Lo Rat Penat'
+                                            : 'Wikimedia Commons',
       year: m.year,
       artist: m.artist,
       commission: m.commission ?? m.title,
@@ -543,6 +548,64 @@ function detectArchiveSourceHint(texts: string[]): string | null {
   if (/\bcanal\s*9\b|\brtvv\b|\bpunt\s*2\b/i.test(joined)) return 'RTVV archivo';
   if (/\befe\b|\bhemeroteca\b|\bbivaldi\b|\beuropeana\b/i.test(joined)) return 'archivo histórico';
   return null;
+}
+
+function parseYearRangeUpperBound(yearRange?: string | null): number | null {
+  if (!yearRange) return null;
+  const years = Array.from(yearRange.matchAll(/\b(18[8-9]\d|19\d{2}|20[0-3]\d)\b/g), (m) =>
+    Number(m[1])
+  );
+  if (years.length === 0) return null;
+  return Math.max(...years);
+}
+
+/**
+ * Generates zero-cost alternate local visual signatures (center 80% crop to trim
+ * phone screenshots/borders/watermarks + horizontal mirror for flipped vintage scans)
+ * so our 56k+ SQLite index catches near-matches missed by a single full-frame dHash.
+ */
+async function findAlternateLocalReferenceMatches(
+  cleanBase64: string,
+  existingIds: Set<string>,
+  rejectedCandidates: RejectedCandidate[],
+  minSimilarity = 87
+): Promise<ReferenceImageRecord[]> {
+  try {
+    const rawBuf = Buffer.from(cleanBase64, 'base64');
+    const rotated = await sharp(rawBuf).rotate().toBuffer();
+    const meta = await sharp(rotated).metadata();
+    const w = meta.width ?? 0;
+    const h = meta.height ?? 0;
+    const variants: Buffer[] = [await sharp(rotated).flop().toBuffer()];
+    if (w >= 160 && h >= 160) {
+      const cw = Math.floor(w * 0.8);
+      const ch = Math.floor(h * 0.8);
+      const left = Math.floor((w - cw) / 2);
+      const top = Math.floor((h - ch) / 2);
+      variants.push(await sharp(rotated).extract({ left, top, width: cw, height: ch }).toBuffer());
+    }
+
+    const found: ReferenceImageRecord[] = [];
+    for (const vBuf of variants) {
+      const sig = await computeVisualSignatureFromBuffer(vBuf);
+      const matches = findReferenceImageMatches(sig, minSimilarity, 3).filter(
+        (m) =>
+          !existingIds.has(m.id) &&
+          !isCandidateRejected(
+            { year: m.year, commission: m.commission ?? m.title, motto: m.motto, referenceImageUrl: m.thumbUrl },
+            rejectedCandidates
+          )
+      );
+      for (const m of matches) {
+        existingIds.add(m.id);
+        found.push(m);
+      }
+      if (found.length >= 3) break;
+    }
+    return found.slice(0, 3);
+  } catch {
+    return [];
+  }
 }
 
 async function cropMonumentWithSharp(
@@ -1056,7 +1119,8 @@ app.get('/api/database/references', (req, res) => {
     rawSource === 'fallasdeespecial' ||
     rawSource === 'gremioartistas' ||
     rawSource === 'josesoriano' ||
-    rawSource === 'europeana'
+    rawSource === 'europeana' ||
+    rawSource === 'loratpenat'
       ? rawSource
       : undefined;
   const records = listReferenceImages(q, limit, source).map((rec) => ({
@@ -1841,16 +1905,36 @@ app.post('/api/identify', async (req, res) => {
         typeof body.userHint === 'string' ? body.userHint : '',
       ]);
       const isVintageTone = await detectVintageMonochromeTone(cleanBase64);
+      const yearRangeUpper = parseYearRangeUpperBound(result.yearRange);
       const isHistoricalOrArchive = Boolean(
         isVintageTone ||
           archiveSourceHint ||
           (effectiveYearMin !== null && effectiveYearMin < 1995) ||
-          (result.year !== null && result.year < 1995)
+          (result.year !== null && result.year < 1995) ||
+          (yearRangeUpper !== null && yearRangeUpper < 1995)
       );
       const hasStrongLensHit =
         lensResult.matches.some((m) => m.isExactMatch) || lensResult.specialistCount > 0;
       const shouldRetryLensWithCrop =
         !hasStrongLensHit || lensResult.rawCount < 2 || hasRejections;
+
+      // Zero-cost local visual rescue: if Pass 1 found no exact local catalog match,
+      // check center-80% crop (strips screenshot borders/watermarks) and horizontal flip
+      // against all 56,238+ local signatures (0 API tokens, ~4ms CPU).
+      let localMultiCropHits = 0;
+      const seenRefIds = new Set(referenceMatches.map((m) => m.id));
+      if (referenceMatches.length === 0) {
+        const altHits = await findAlternateLocalReferenceMatches(
+          cleanBase64,
+          seenRefIds,
+          rejectedCandidates,
+          87
+        );
+        if (altHits.length > 0) {
+          referenceMatches = [...referenceMatches, ...altHits].slice(0, 6);
+          localMultiCropHits += altHits.length;
+        }
+      }
 
       // Smart Auto-Crop when the monument occupies a small/cluttered portion of the frame
       // or when Pass 1 Lens found no exact match or specialist Fallas portal (also strips watermarks like rtve.es!)
@@ -1858,12 +1942,28 @@ app.post('/api/identify', async (req, res) => {
       let croppedLensMatches: LensMatch[] = [];
       if (
         result.monumentBox &&
-        (shouldRetryLensWithCrop || semanticMatches.length === 0)
+        (shouldRetryLensWithCrop || semanticMatches.length === 0 || referenceMatches.length === 0)
       ) {
         const croppedB64 = await cropMonumentWithSharp(cleanBase64, result.monumentBox);
         if (croppedB64) {
           autoCropUsed = true;
-          const [cropLens, cropSem] = await Promise.all([
+          const croppedLocalPromise = computeVisualSignatureFromBuffer(
+            Buffer.from(croppedB64, 'base64')
+          )
+            .then((cSig) =>
+              findReferenceImageMatches(cSig, 86, 4).filter(
+                (m) =>
+                  !seenRefIds.has(m.id) &&
+                  !isCandidateRejected(
+                    { year: m.year, commission: m.commission ?? m.title, motto: m.motto, referenceImageUrl: m.thumbUrl },
+                    rejectedCandidates
+                  )
+              )
+            )
+            .catch(() => []);
+
+          const [cropLocal, cropLens, cropSem] = await Promise.all([
+            croppedLocalPromise,
             serpApiKey && body.useSerpApiLens !== false && shouldRetryLensWithCrop
               ? searchWithSerpApiLens({
                   apiKey: serpApiKey,
@@ -1888,6 +1988,13 @@ app.post('/api/identify', async (req, res) => {
               : Promise.resolve([]),
           ]);
 
+          if (cropLocal.length > 0) {
+            for (const m of cropLocal) seenRefIds.add(m.id);
+            referenceMatches = [...referenceMatches, ...cropLocal]
+              .sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0))
+              .slice(0, 6);
+            localMultiCropHits += cropLocal.length;
+          }
           if (cropLens && cropLens.matches.length > 0) {
             croppedLensMatches = cropLens.matches;
           }
@@ -1938,6 +2045,7 @@ app.post('/api/identify', async (req, res) => {
       if (
         catalogKeywordHits.length > 0 ||
         combinedPass2Web.length > 0 ||
+        localMultiCropHits > 0 ||
         autoCropUsed
       ) {
         const updatedDiagBase: Omit<AnalysisDiagnostics, 'geminiSearchUsed'> = {

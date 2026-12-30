@@ -22,6 +22,7 @@ export type ReferenceSource =
   | 'gremioartistas'
   | 'josesoriano'
   | 'europeana'
+  | 'loratpenat'
   | 'community';
 
 export type MatchSource =

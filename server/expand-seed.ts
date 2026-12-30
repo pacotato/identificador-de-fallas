@@ -8,6 +8,7 @@ import {
   indexDistritoFallas,
   indexDonFalleret,
   indexEuropeanaHistoricalFallas,
+  indexFallaLoRatPenat,
   indexFallasComJcf,
   indexFallasDeEspecialAndGremio,
   indexFallasVlc,
@@ -187,6 +188,13 @@ async function main() {
     console.log(`Indexing Europeana historical Fallas (up to +${eurLimit})...`);
     const eur = await indexEuropeanaHistoricalFallas(eurLimit);
     console.log(`Europeana done: +${eur.added} added (${eur.processed} processed)`);
+  }
+
+  const lrpLimit = Number(process.env.LORATPENAT_LIMIT ?? 0);
+  if (lrpLimit > 0) {
+    console.log(`Indexing Falla Lo Rat Penat 1963–2027 (up to +${lrpLimit})...`);
+    const lrp = await indexFallaLoRatPenat(lrpLimit);
+    console.log(`Lo Rat Penat done: +${lrp.added} added (${lrp.processed} processed)`);
   }
 
   const flickrKey = process.env.FLICKR_API_KEY?.trim();

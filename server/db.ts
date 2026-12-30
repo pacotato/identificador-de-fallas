@@ -836,7 +836,9 @@ export function searchCatalogByFilters(params: {
   for (const r of refRows) {
     const hits = scoreFields([r.commission, r.title, r.artist, r.motto, r.year], r.motto);
     if (hits > 0) {
-      const isRealPhoto = r.source !== 'valencia_boceto';
+      const isRealPhoto =
+        r.source !== 'valencia_boceto' &&
+        !/\[esb[oòó]s\]|\bbocet|\besb[oòó]s/i.test(`${r.title} ${r.thumb_url}`);
       const metaBonus = (r.artist ? 0.8 : 0) + (r.motto ? 0.6 : 0) + (isRealPhoto ? 0.8 : 0);
       scored.push({
         score: hits * 2.4 + metaBonus,
@@ -2158,7 +2160,9 @@ export function findReferenceGalleryByMetadata(
                                           ? 'Archivo Soriano Izquierdo'
                                           : r.source === 'europeana'
                                             ? 'Europeana'
-                                            : 'Open Data València',
+                                            : r.source === 'loratpenat'
+                                              ? 'Falla Lo Rat Penat'
+                                              : 'Open Data València',
       });
     }
   }

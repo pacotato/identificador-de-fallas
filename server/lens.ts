@@ -60,8 +60,19 @@ const DEDICATED_FALLA_DOMAINS = [
   'actualidadfallera.es',
   'donfalleret.com',
   'vivirlasfallas.es',
+  'vivelasfallas.es',
   'jcf.es',
   'fallers.es',
+  'totfalles.com',
+  'fotosfallas.com',
+  'fallasvlc.com',
+  'fallasdeespecial.com',
+  'artistasfallerosgremio.com',
+  'josesorianoizquierdo.es',
+  'hablemosdefallas.es',
+  'fallaloratpenat.com',
+  'falladelpilar.com',
+  'ciberfallas.com',
 ];
 
 /**

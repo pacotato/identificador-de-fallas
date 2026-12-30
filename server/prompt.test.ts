@@ -844,6 +844,16 @@ test('archive media detection & exact-match rescue preserve RTVE/NO-DO candidate
     }),
     true
   );
+
+  // Newly added verified dedicated Fallas portals must be recognized as specialist sources
+  for (const domainUrl of [
+    'https://www.totfalles.com/detalle_comision_ejercicio.php?id_ejercicio_comision=1',
+    'https://www.fotosfallas.com/fallas_info/museo/ninots.htm',
+    'https://josesorianoizquierdo.es/2026/06/01/1946-placa-del-mercat-central/',
+    'https://fallaloratpenat.com/monumentos/1986',
+  ]) {
+    assert.equal(isSpecialistFallaUrl(domainUrl), true, `Expected specialist URL: ${domainUrl}`);
+  }
 });
 
 test('buildDetectiveWebQueries adapts queries for historical/archive stills', () => {
