@@ -597,6 +597,14 @@ export async function getTursoVectorCount(forceRefresh = false): Promise<number>
   return cachedVectorCount.count;
 }
 
+export interface TursoVectorEntry {
+  id: string;
+  year: number | null;
+  commission: string | null;
+  title: string;
+  category: FallaCategory;
+}
+
 export async function getExistingTursoVectorIds(): Promise<Set<string>> {
   const ids = new Set<string>();
   if (!isTursoConfigured()) return ids;
@@ -607,4 +615,28 @@ export async function getExistingTursoVectorIds(): Promise<Set<string>> {
     if (v) ids.add(v);
   }
   return ids;
+}
+
+export async function getExistingTursoVectorEntries(): Promise<TursoVectorEntry[]> {
+  const entries: TursoVectorEntry[] = [];
+  if (!isTursoConfigured()) return entries;
+  const res = await execTurso([
+    { sql: `SELECT id, year, commission, title, category FROM reference_vectors` },
+  ]);
+  const rows = res?.results?.[0]?.response?.result?.rows ?? [];
+  for (const r of rows) {
+    const val = (idx: number) => (r[idx]?.type === 'null' ? null : (r[idx]?.value ?? null));
+    const id = val(0);
+    if (!id) continue;
+    const yearRaw = val(1);
+    const parsedYear = yearRaw !== null ? Number(yearRaw) : null;
+    entries.push({
+      id,
+      year: parsedYear !== null && Number.isFinite(parsedYear) ? parsedYear : null,
+      commission: val(2),
+      title: val(3) ?? '',
+      category: (val(4) as FallaCategory) || 'grande',
+    });
+  }
+  return entries;
 }

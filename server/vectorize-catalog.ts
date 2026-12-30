@@ -1,10 +1,11 @@
 import 'dotenv/config';
 import {
   ensureTursoVectorSchema,
-  getExistingTursoVectorIds,
+  getExistingTursoVectorEntries,
   getTursoVectorCount,
   isTursoConfigured,
   upsertTursoReferenceVectorsBatch,
+  type TursoVectorEntry,
   type TursoVectorRecord,
 } from './cloud-store.js';
 import { getDb, loadSeedSnapshotIfEmptyAsync } from './db.js';
@@ -26,6 +27,26 @@ interface CandidateRow {
   thumb_url: string;
 }
 
+export interface FallaAngleKeyInput {
+  year: number | null;
+  commission: string | null;
+  title: string;
+  category: FallaCategory | string;
+}
+
+export function buildFallaAngleKey(entry: FallaAngleKeyInput): string {
+  return `${entry.year ?? 'x'}|${(entry.commission ?? entry.title).toLowerCase().slice(0, 40)}|${entry.category}`;
+}
+
+export function buildExistingAngleCounts(entries: FallaAngleKeyInput[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const entry of entries) {
+    const key = buildFallaAngleKey(entry);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
 /**
  * Selects high-impact priority monuments from our 51,000-image catalog to embed first:
  * - Reserves VECTOR_HISTORICAL_RESERVE_PCT (default 15%) of every batch for real pre-1995
@@ -38,7 +59,11 @@ interface CandidateRow {
  *   4) Recent complete records (2020–2026) with real photos (non-bocetos first)
  *   5) Remaining historical & neighborhood real photos (skipping low-res or broken entries)
  */
-export function selectPriorityCandidates(existingIds: Set<string>, limit: number): TursoVectorRecord[] {
+export function selectPriorityCandidates(
+  existingIds: Set<string>,
+  limit: number,
+  existingEntries?: FallaAngleKeyInput[]
+): TursoVectorRecord[] {
   const db = getDb();
   const mode = process.env.VECTOR_MODE || 'balanced'; // 'balanced' | 'historical' | 'modern'
   const orderSql =
@@ -103,7 +128,7 @@ export function selectPriorityCandidates(existingIds: Set<string>, limit: number
     thumbUrl: r.thumb_url,
   });
 
-  const perFallaCount = new Map<string, number>();
+  const perFallaCount = buildExistingAngleCounts(existingEntries ?? []);
   const pickedIds = new Set<string>();
   const historicalPass: TursoVectorRecord[] = [];
   const primaryPass: TursoVectorRecord[] = [];
@@ -129,7 +154,7 @@ export function selectPriorityCandidates(existingIds: Set<string>, limit: number
 
     for (const r of historicalRows) {
       if (historicalPass.length >= historicalQuota) break;
-      const key = `${r.year ?? 'x'}|${(r.commission ?? r.title).toLowerCase().slice(0, 40)}|${r.category}`;
+      const key = buildFallaAngleKey(r);
       const seen = perFallaCount.get(key) ?? 0;
       if (seen < 2) {
         perFallaCount.set(key, seen + 1);
@@ -152,7 +177,7 @@ export function selectPriorityCandidates(existingIds: Set<string>, limit: number
       r.source === 'fallasdeespecial';
     const maxAngles = isIconic ? Math.max(3, defaultMaxAngles) : defaultMaxAngles;
 
-    const key = `${r.year ?? 'x'}|${(r.commission ?? r.title).toLowerCase().slice(0, 40)}|${r.category}`;
+    const key = buildFallaAngleKey(r);
     const seen = perFallaCount.get(key) ?? 0;
     if (seen < maxAngles) {
       perFallaCount.set(key, seen + 1);
@@ -189,10 +214,11 @@ async function run(): Promise<void> {
     process.exit(1);
   }
 
-  const existingIds = await getExistingTursoVectorIds();
-  const candidates = selectPriorityCandidates(existingIds, limit);
+  const existingEntries: TursoVectorEntry[] = await getExistingTursoVectorEntries();
+  const existingIds = new Set(existingEntries.map((e) => e.id));
+  const candidates = selectPriorityCandidates(existingIds, limit, existingEntries);
   console.log(
-    `[vectorize] Turso already has ${existingIds.size} vectors. Selected ${candidates.length} new priority monuments (concurrency=${concurrency}).`
+    `[vectorize] Turso already has ${existingIds.size} vectors (${buildExistingAngleCounts(existingEntries).size} distinct monument keys). Selected ${candidates.length} new priority monuments (concurrency=${concurrency}).`
   );
 
   if (candidates.length === 0) {

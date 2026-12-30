@@ -39,7 +39,11 @@ import {
   isSpecialistFallaUrl,
   rankLensMatches,
 } from './lens.js';
-import { selectPriorityCandidates } from './vectorize-catalog.js';
+import {
+  buildExistingAngleCounts,
+  buildFallaAngleKey,
+  selectPriorityCandidates,
+} from './vectorize-catalog.js';
 import { isCandidateRejected, localizeProviderError } from './providers.js';
 
 test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
@@ -928,6 +932,53 @@ test('selectPriorityCandidates reserves quota for real historical pre-1995 falla
   assert.ok(
     pre1995.length >= 10,
     `Expected reserved historical pre-1995 candidates in top 100, got ${pre1995.length}`
+  );
+});
+
+test('buildFallaAngleKey and selectPriorityCandidates deduct already-vectorized Turso angles', () => {
+  loadSeedSnapshotIfEmpty();
+  const keyA = buildFallaAngleKey({
+    year: 2024,
+    commission: 'Plaza del Ayuntamiento - Un Nombre Muy Largo De Prueba Para Truncar',
+    title: 'Fallback title',
+    category: 'grande',
+  });
+  assert.equal(keyA, '2024|plaza del ayuntamiento - un nombre muy l|grande');
+
+  const keyB = buildFallaAngleKey({
+    year: null,
+    commission: null,
+    title: 'Falla Sin Año',
+    category: 'infantil',
+  });
+  assert.equal(keyB, 'x|falla sin año|infantil');
+
+  const baseline = selectPriorityCandidates(new Set(), 20);
+  assert.ok(baseline.length > 0);
+  const first = baseline[0];
+  const firstKey = buildFallaAngleKey(first);
+
+  // Pretend 3 angles of the top monument are already indexed in Turso
+  const existingCounts = buildExistingAngleCounts([
+    { year: first.year, commission: first.commission, title: first.title, category: first.category },
+    { year: first.year, commission: first.commission, title: first.title, category: first.category },
+    { year: first.year, commission: first.commission, title: first.title, category: first.category },
+  ]);
+  assert.equal(existingCounts.get(firstKey), 3);
+
+  const afterDeduct = selectPriorityCandidates(
+    new Set([first.id]),
+    20,
+    [
+      { year: first.year, commission: first.commission, title: first.title, category: first.category },
+      { year: first.year, commission: first.commission, title: first.title, category: first.category },
+      { year: first.year, commission: first.commission, title: first.title, category: first.category },
+    ]
+  );
+  assert.equal(
+    afterDeduct.some((c) => buildFallaAngleKey(c) === firstKey),
+    false,
+    `Expected already-indexed monument key ${firstKey} to be skipped in primary pass`
   );
 });
 

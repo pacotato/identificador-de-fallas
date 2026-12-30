@@ -1927,8 +1927,129 @@ select {
 
 .verify-hint-inline {
   width: 100%;
-  max-width: 420px;
+  max-width: 440px;
   text-align: left;
+  gap: 8px;
+}
+
+/* Interactive hint nudge when result confidence is medium/low or unmatched */
+.hint-nudge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-soft);
+}
+
+.hint-nudge-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.hint-nudge-icon {
+  color: var(--terracotta);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.hint-nudge-title {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.hint-nudge-body {
+  margin: 2px 0 0;
+  font-size: 0.79rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.hint-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hint-chip {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.hint-chip:hover:not(:disabled) {
+  border-color: var(--terracotta);
+  color: var(--ink);
+  background: var(--terracotta-soft);
+}
+
+.hint-chip.active {
+  border-color: var(--terracotta);
+  background: var(--terracotta);
+  color: #ffffff;
+}
+
+.hint-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.hint-chip-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border-strong);
+  margin: 0 2px;
+}
+
+.hint-nudge-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hint-nudge-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font-size: 0.85rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.hint-nudge-input:focus {
+  outline: none;
+  border-color: var(--terracotta);
+  box-shadow: 0 0 0 3px rgba(200, 62, 43, 0.1);
+}
+
+.hint-nudge-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .hint-nudge-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hint-chip-divider {
+    display: none;
+  }
 }
 
 .toast-pill {

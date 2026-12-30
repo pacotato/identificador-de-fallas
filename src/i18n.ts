@@ -38,6 +38,11 @@ export interface Translations {
   exifGpsLabel: string;
   optionalHintLabel: string;
   optionalHintPlaceholder: string;
+  hintNudgeTitle: string;
+  hintNudgeBody: string;
+  hintNudgeChipGrande: string;
+  hintNudgeChipInfantil: string;
+  hintNudgeAction: string;
   analyzeButton: string;
   analyzingButton: string;
   analyzingSteps: string[];
@@ -141,6 +146,11 @@ const ES: Translations = {
   exifGpsLabel: 'GPS',
   optionalHintLabel: '¿Recuerdas algún detalle? (opcional)',
   optionalHintPlaceholder: 'Ej. Ruzafa, años 90, infantil…',
+  hintNudgeTitle: '¿Recuerdas algún dato para afinar?',
+  hintNudgeBody: 'Marca una década, la modalidad o escribe barrio/comisión y reanalizamos esta misma foto.',
+  hintNudgeChipGrande: 'Grande',
+  hintNudgeChipInfantil: 'Infantil',
+  hintNudgeAction: 'Reanalizar con pista',
   analyzeButton: 'Identificar falla',
   analyzingButton: 'Identificando…',
   analyzingSteps: [
@@ -268,6 +278,11 @@ const VA: Translations = {
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Recordes algun detall? (opcional)',
   optionalHintPlaceholder: 'Ex. Russafa, anys 90, infantil…',
+  hintNudgeTitle: 'Recordes alguna dada per a afinar?',
+  hintNudgeBody: 'Marca una dècada, la modalitat o escriu barri/comissió i reanalitzem esta mateixa foto.',
+  hintNudgeChipGrande: 'Gran',
+  hintNudgeChipInfantil: 'Infantil',
+  hintNudgeAction: 'Reanalitzar amb pista',
   analyzeButton: 'Identificar falla',
   analyzingButton: 'Identificant…',
   analyzingSteps: [
@@ -395,6 +410,11 @@ const EN: Translations = {
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Remember any detail? (optional)',
   optionalHintPlaceholder: 'e.g. Ruzafa, 1990s, children’s falla…',
+  hintNudgeTitle: 'Remember a detail to narrow it down?',
+  hintNudgeBody: 'Pick a decade, category, or type a neighborhood/commission and re-analyze this photo.',
+  hintNudgeChipGrande: 'Main',
+  hintNudgeChipInfantil: 'Children’s',
+  hintNudgeAction: 'Re-analyze with hint',
   analyzeButton: 'Identify falla',
   analyzingButton: 'Identifying…',
   analyzingSteps: [
@@ -522,6 +542,11 @@ const FR: Translations = {
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Un indice à partager ? (facultatif)',
   optionalHintPlaceholder: 'Ex. Ruzafa, années 90, falla infantil…',
+  hintNudgeTitle: 'Un détail pour affiner la recherche ?',
+  hintNudgeBody: 'Choisissez une décennie, la catégorie ou indiquez le quartier/la commission et réanalysez cette photo.',
+  hintNudgeChipGrande: 'Grande',
+  hintNudgeChipInfantil: 'Infantil',
+  hintNudgeAction: 'Réanalyser avec indice',
   analyzeButton: 'Identifier la falla',
   analyzingButton: 'Identification…',
   analyzingSteps: [
@@ -649,6 +674,11 @@ const DE: Translations = {
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Erinnerst du dich an ein Detail? (optional)',
   optionalHintPlaceholder: 'z. B. Ruzafa, 90er Jahre, Kinderfalla…',
+  hintNudgeTitle: 'Ein Detail, um die Suche einzugrenzen?',
+  hintNudgeBody: 'Wähle ein Jahrzehnt, die Kategorie oder ein Viertel/eine Kommission und analysiere dieses Foto erneut.',
+  hintNudgeChipGrande: 'Große',
+  hintNudgeChipInfantil: 'Kinder',
+  hintNudgeAction: 'Mit Hinweis erneut prüfen',
   analyzeButton: 'Falla erkennen',
   analyzingButton: 'Wird erkannt…',
   analyzingSteps: [
@@ -776,6 +806,11 @@ const IT: Translations = {
   exifGpsLabel: 'GPS',
   optionalHintLabel: 'Ricordi qualche dettaglio? (facoltativo)',
   optionalHintPlaceholder: 'Es. Ruzafa, anni 90, infantil…',
+  hintNudgeTitle: 'Ricordi un dettaglio per affinare la ricerca?',
+  hintNudgeBody: 'Seleziona un decennio, la categoria o scrivi quartiere/commissione e rianalizza questa foto.',
+  hintNudgeChipGrande: 'Grande',
+  hintNudgeChipInfantil: 'Infantil',
+  hintNudgeAction: 'Rianalizza con indizio',
   analyzeButton: 'Identifica falla',
   analyzingButton: 'Identificazione…',
   analyzingSteps: [

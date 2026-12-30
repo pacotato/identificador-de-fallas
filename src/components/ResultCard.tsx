@@ -50,6 +50,94 @@ function toProxiedImageUrl(rawUrl: string): string {
   return `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
 }
 
+const DECADE_CHIPS = ['80s', '90s', '2000s', '2010s', '2020s'] as const;
+const CATEGORY_CHIP_REGEX: Record<'grande' | 'infantil', RegExp> = {
+  grande: /\b(grande|gran|mayor|adulta|principal|major)\b/i,
+  infantil: /\b(infantil|infantils|xiqueta|chica|pequeña|pequena|kids|children|kinder)\b/i,
+};
+const ANY_DECADE_CHIP_REGEX = /\b(?:19)?(?:80|90)s\b|\b20(?:00|10|20)s\b/i;
+
+function isCategoryChipActive(hint: string, category: 'grande' | 'infantil'): boolean {
+  return CATEGORY_CHIP_REGEX[category].test(hint);
+}
+
+function isDecadeChipActive(hint: string, decade: string): boolean {
+  const re = new RegExp(`\\b(?:19)?${decade.replace(/s$/i, '')}s\\b`, 'i');
+  return re.test(hint);
+}
+
+function toggleHintToken(
+  current: string,
+  token: string,
+  group: 'category' | 'decade'
+): string {
+  const cleaned = current.trim();
+  if (group === 'category') {
+    const isSelf = isCategoryChipActive(cleaned, token as 'grande' | 'infantil');
+    let next = cleaned
+      .replace(new RegExp(CATEGORY_CHIP_REGEX.grande.source, 'gi'), '')
+      .replace(new RegExp(CATEGORY_CHIP_REGEX.infantil.source, 'gi'), '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!isSelf) {
+      next = next ? `${next} ${token}` : token;
+    }
+    return next;
+  }
+
+  const isSelf = isDecadeChipActive(cleaned, token);
+  let next = cleaned
+    .replace(new RegExp(ANY_DECADE_CHIP_REGEX.source, 'gi'), '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!isSelf) {
+    next = next ? `${next} ${token}` : token;
+  }
+  return next;
+}
+
+interface HintQuickChipsProps {
+  t: Translations;
+  userHint: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}
+
+function HintQuickChips({ t, userHint, disabled, onChange }: HintQuickChipsProps) {
+  return (
+    <div className="hint-chips-row">
+      <button
+        type="button"
+        className={`hint-chip ${isCategoryChipActive(userHint, 'grande') ? 'active' : ''}`}
+        onClick={() => onChange(toggleHintToken(userHint, 'grande', 'category'))}
+        disabled={disabled}
+      >
+        {t.hintNudgeChipGrande}
+      </button>
+      <button
+        type="button"
+        className={`hint-chip ${isCategoryChipActive(userHint, 'infantil') ? 'active' : ''}`}
+        onClick={() => onChange(toggleHintToken(userHint, 'infantil', 'category'))}
+        disabled={disabled}
+      >
+        {t.hintNudgeChipInfantil}
+      </button>
+      <span className="hint-chip-divider" aria-hidden="true" />
+      {DECADE_CHIPS.map((decade) => (
+        <button
+          key={decade}
+          type="button"
+          className={`hint-chip ${isDecadeChipActive(userHint, decade) ? 'active' : ''}`}
+          onClick={() => onChange(toggleHintToken(userHint, decade, 'decade'))}
+          disabled={disabled}
+        >
+          {decade}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ResultCard({
   t,
   result,
@@ -313,6 +401,12 @@ export function ResultCard({
         {onUserHintChange && (
           <div className="hint-field verify-hint-inline">
             <label htmlFor="verify-retry-hint">{t.optionalHintLabel}</label>
+            <HintQuickChips
+              t={t}
+              userHint={userHint}
+              disabled={isAnalyzing}
+              onChange={onUserHintChange}
+            />
             <input
               id="verify-retry-hint"
               type="text"
@@ -367,6 +461,32 @@ export function ResultCard({
         </div>
         <h2>{t.verifyNoMatchTitle}</h2>
         <p>{t.verifyNoMatchBody}</p>
+        {onUserHintChange && image && !isHistoryView && (
+          <div className="hint-field verify-hint-inline">
+            <label htmlFor="nomatch-retry-hint">{t.hintNudgeTitle}</label>
+            <HintQuickChips
+              t={t}
+              userHint={userHint}
+              disabled={isAnalyzing}
+              onChange={onUserHintChange}
+            />
+            <input
+              id="nomatch-retry-hint"
+              type="text"
+              value={userHint}
+              onChange={(e) => onUserHintChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isAnalyzing && onForceAiReanalyze) {
+                  e.preventDefault();
+                  onForceAiReanalyze();
+                }
+              }}
+              placeholder={t.optionalHintPlaceholder}
+              disabled={isAnalyzing}
+              maxLength={300}
+            />
+          </div>
+        )}
         <div className="verify-actions-inline">
           {onForceAiReanalyze && image && !isHistoryView && (
             <button
@@ -376,7 +496,7 @@ export function ResultCard({
               disabled={isAnalyzing}
             >
               {isAnalyzing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
-              {isAnalyzing ? t.analyzingButton : t.reanalyzeWithNewHint}
+              {isAnalyzing ? t.analyzingButton : t.hintNudgeAction}
             </button>
           )}
           <button type="button" className="btn btn-secondary" onClick={onNewAnalysis}>
@@ -457,6 +577,17 @@ export function ResultCard({
     result.visualClues.length > 0 ||
       result.catalogCrossCheck ||
       (result.nearbyCommissions && result.nearbyCommissions.length > 0)
+  );
+
+  const showHintNudge = Boolean(
+    !isExample &&
+      !isHistoryView &&
+      image &&
+      onUserHintChange &&
+      onForceAiReanalyze &&
+      (result.confidence === 'baja' ||
+        result.confidence === 'media' ||
+        Boolean(result.uncertainNotice))
   );
 
   return (
@@ -587,6 +718,52 @@ export function ResultCard({
       )}
 
       {result.summary && <p className="summary-text">{result.summary}</p>}
+
+      {showHintNudge && onUserHintChange && onForceAiReanalyze && (
+        <div className="hint-nudge-card">
+          <div className="hint-nudge-head">
+            <Search size={14} className="hint-nudge-icon" />
+            <div>
+              <strong className="hint-nudge-title">{t.hintNudgeTitle}</strong>
+              <p className="hint-nudge-body">{t.hintNudgeBody}</p>
+            </div>
+          </div>
+          <HintQuickChips
+            t={t}
+            userHint={userHint}
+            disabled={isAnalyzing}
+            onChange={onUserHintChange}
+          />
+          <div className="hint-nudge-controls">
+            <input
+              id="result-nudge-hint"
+              type="text"
+              className="hint-nudge-input"
+              value={userHint}
+              onChange={(e) => onUserHintChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isAnalyzing) {
+                  e.preventDefault();
+                  onForceAiReanalyze();
+                }
+              }}
+              placeholder={t.optionalHintPlaceholder}
+              aria-label={t.hintNudgeTitle}
+              disabled={isAnalyzing}
+              maxLength={300}
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-sm hint-nudge-btn"
+              onClick={onForceAiReanalyze}
+              disabled={isAnalyzing}
+            >
+              {isAnalyzing ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+              <span>{isAnalyzing ? t.analyzingButton : t.hintNudgeAction}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Compact gallery of confirmed falla photographs */}
       {(galleryPhotos.length > 0 || galleryLoading) && (
