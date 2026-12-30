@@ -28,13 +28,17 @@ interface CandidateRow {
 
 /**
  * Selects high-impact priority monuments from our 51,000-image catalog to embed first:
- * 1) Plaza del Ayuntamiento / Falla Municipal (all years, Grande + Infantil)
- * 2) Sección Especial (all years, Grande + Infantil)
- * 3) 1ªA / 1ª & Ninot Indultat
- * 4) Recent complete records (2020–2026) with real photos (non-bocetos first)
- * 5) Remaining historical & neighborhood real photos (skipping low-res or broken entries)
+ * - Reserves VECTOR_HISTORICAL_RESERVE_PCT (default 15%) of every batch for real pre-1995
+ *   photos (balanced oldest-first across 1930-1994) so vintage neighborhood fallas are not
+ *   buried at the very end of the free-tier queue!
+ * - Remaining quota follows:
+ *   1) Plaza del Ayuntamiento / Falla Municipal (all years, Grande + Infantil)
+ *   2) Sección Especial (all years, Grande + Infantil)
+ *   3) 1ªA / 1ª & Ninot Indultat
+ *   4) Recent complete records (2020–2026) with real photos (non-bocetos first)
+ *   5) Remaining historical & neighborhood real photos (skipping low-res or broken entries)
  */
-function selectPriorityCandidates(existingIds: Set<string>, limit: number): TursoVectorRecord[] {
+export function selectPriorityCandidates(existingIds: Set<string>, limit: number): TursoVectorRecord[] {
   const db = getDb();
   const rows = db
     .prepare(
@@ -63,25 +67,62 @@ function selectPriorityCandidates(existingIds: Set<string>, limit: number): Turs
   // Deduplicate so we cover MANY distinct monuments first:
   // Up to 3 real angles for Municipal / Sección Especial, and up to VECTOR_ANGLES_PER_FALLA (default 2) for others.
   const defaultMaxAngles = Math.max(1, Math.min(4, Number(process.env.VECTOR_ANGLES_PER_FALLA) || 2));
+  const historicalReservePct = Math.max(0, Math.min(40, Number(process.env.VECTOR_HISTORICAL_RESERVE_PCT) || 15));
+  const historicalQuota = Math.round((limit * historicalReservePct) / 100);
+
+  const toRecord = (r: CandidateRow): TursoVectorRecord => ({
+    id: r.id,
+    source: r.source,
+    title: r.title,
+    year: r.year,
+    commission: r.commission,
+    artist: r.artist,
+    motto: r.motto,
+    category: r.category,
+    section: r.section,
+    pageUrl: r.page_url,
+    thumbUrl: r.thumb_url,
+  });
+
   const perFallaCount = new Map<string, number>();
+  const pickedIds = new Set<string>();
+  const historicalPass: TursoVectorRecord[] = [];
   const primaryPass: TursoVectorRecord[] = [];
   const secondaryPass: TursoVectorRecord[] = [];
 
+  // Pass 0: Reserved quota for real historical photos (year < 1995, pre-1980 prioritized first)
+  if (historicalQuota > 0) {
+    const historicalRows = rows
+      .filter(
+        (r) =>
+          !existingIds.has(r.id) &&
+          r.source !== 'valencia_boceto' &&
+          r.year !== null &&
+          r.year >= 1900 &&
+          r.year < 1995
+      )
+      .sort((a, b) => {
+        const aPre80 = (a.year ?? 9999) < 1980 ? 0 : 1;
+        const bPre80 = (b.year ?? 9999) < 1980 ? 0 : 1;
+        if (aPre80 !== bPre80) return aPre80 - bPre80;
+        return (a.year ?? 9999) - (b.year ?? 9999);
+      });
+
+    for (const r of historicalRows) {
+      if (historicalPass.length >= historicalQuota) break;
+      const key = `${r.year ?? 'x'}|${(r.commission ?? r.title).toLowerCase().slice(0, 40)}|${r.category}`;
+      const seen = perFallaCount.get(key) ?? 0;
+      if (seen < 2) {
+        perFallaCount.set(key, seen + 1);
+        pickedIds.add(r.id);
+        historicalPass.push(toRecord(r));
+      }
+    }
+  }
+
   for (const r of rows) {
-    if (existingIds.has(r.id)) continue;
-    const rec: TursoVectorRecord = {
-      id: r.id,
-      source: r.source,
-      title: r.title,
-      year: r.year,
-      commission: r.commission,
-      artist: r.artist,
-      motto: r.motto,
-      category: r.category,
-      section: r.section,
-      pageUrl: r.page_url,
-      thumbUrl: r.thumb_url,
-    };
+    if (existingIds.has(r.id) || pickedIds.has(r.id)) continue;
+    const rec = toRecord(r);
 
     const metaText = `${r.commission ?? ''} ${r.section ?? ''} ${r.title}`.toLowerCase();
     const isIconic =
@@ -100,10 +141,10 @@ function selectPriorityCandidates(existingIds: Set<string>, limit: number): Turs
     } else {
       secondaryPass.push(rec);
     }
-    if (primaryPass.length >= limit) break;
+    if (historicalPass.length + primaryPass.length >= limit) break;
   }
 
-  return [...primaryPass, ...secondaryPass].slice(0, limit);
+  return [...historicalPass, ...primaryPass, ...secondaryPass].slice(0, limit);
 }
 
 async function run(): Promise<void> {
@@ -219,4 +260,9 @@ async function run(): Promise<void> {
   );
 }
 
-void run();
+const isDirectRun =
+  typeof process.argv[1] === 'string' &&
+  /vectorize-catalog\.(?:ts|js)$/.test(process.argv[1].replace(/\\/g, '/'));
+if (isDirectRun) {
+  void run();
+}

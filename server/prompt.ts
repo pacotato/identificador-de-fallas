@@ -56,7 +56,7 @@ REGLA DE ORO ANTI-ERROR (MÁXIMA PRIORIDAD):
 
 Metodología de análisis:
 1. Comprueba primero si la foto muestra realmente una falla, un remate o un ninot fallero. Si NO lo es, devuelve "isFalla": false y explica por qué en "nonFallaReason".
-2. LECTURA FORENSE (OCR): Lee y transcribe en "detectedTexts" CUALQUIER texto legible en la imagen: cartel de la falla, placa o estandarte de la comisión, lema o cartelas en la base, placas de calles (C/ ..., Pl. ...), rótulos de comercios o bancos del fondo, años impresos (ej. 1962, 1984) o inscripciones. Incluso un rótulo parcial de una farmacia, calle o comercio del fondo sirve para cruzar la demarcación exacta.
+2. LECTURA FORENSE (OCR): Lee y transcribe en "detectedTexts" CUALQUIER texto legible en la imagen: cartel de la falla, placa o estandarte de la comisión, lema o cartelas en la base, placas de calles (C/ ..., Pl. ...), rótulos de comercios o bancos del fondo, años impresos (ej. 1962, 1984), marcas de agua o sellos de archivo (ej. rtve.es, NO-DO, Filmoteca, Canal 9, RTVV, EFE) o inscripciones. Incluso un rótulo parcial o marca de agua sirve para localizar el vídeo o demarcación exacta.
 3. ENCUADRE DEL MONUMENTO ("monumentBox"): Si es una falla, devuelve las coordenadas normalizadas [ymin, xmin, ymax, xmax] (enteros de 0 a 1000) que rodeen de forma ajustada SOLO el monumento fallero principal, excluyendo cielo vacío, multitudes, coches o edificios laterales (devuelve null si no es una falla).
 4. PRIORIZA las evidencias externas adjuntas si existen:
    - Coincidencias visuales semánticas (vectores IA independientes del ángulo buscados en nuestro catálogo de 51.000 fotos).

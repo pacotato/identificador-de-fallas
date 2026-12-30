@@ -44,6 +44,16 @@ const SKIP_TITLE_PATTERNS = [
   /\bbanda de m[úu]sica\b/i,
   /\bexposici[óo]n? del ninot\b/i,
   /\bmuseu faller\b/i,
+  /\bcasal\s+falla\b/i,
+  /\bnootka\s+fault\b/i,
+  /\bsierra\s+del\s+camorro\b/i,
+  /\briding\s+the\s+fault\b/i,
+  /\bgeological\s+fault\b/i,
+  /\bfault\s+line\b/i,
+  /\bsan\s+andreas\s+fault\b/i,
+  /\banticlinal\b/i,
+  /\bcabalgamiento\b/i,
+  /\b(?:normal|reverse|thrust|strike-slip)\s+fault\b/i,
 ];
 
 const SKIP_SUBCAT_PATTERNS = [

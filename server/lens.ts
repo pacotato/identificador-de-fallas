@@ -64,8 +64,31 @@ const DEDICATED_FALLA_DOMAINS = [
   'fallers.es',
 ];
 
+/**
+ * Archive, video, press and collectibles domains that frequently host authentic
+ * historical Fallas footage/photos whose title/URL may NOT contain the word "falla"
+ * (e.g. RTVE NO-DO reels, Filmoteca, Bivaldi, Europeana, Todocolección, YouTube).
+ * Candidates from these hosts are enriched first before applying Fallas relevance filtering.
+ */
+const ARCHIVE_MEDIA_DOMAINS = [
+  'rtve.es',
+  'bivaldi.gva.es',
+  'europeana.eu',
+  'todocoleccion.net',
+  'delcampe.net',
+  'youtube.com',
+  'youtu.be',
+  'archive.org',
+  'datos.bne.es',
+  'hemerotecadigital.bne.es',
+  'museufaller.com',
+  'valencia.es',
+  'cultura.gva.es',
+  'filmoteca',
+];
+
 const FALLA_RELEVANCE_REGEX =
-  /\bfall[ae]s?\b|\bninots?\b|\bplant[àa]\b|\bcrem[àa]\b|\bsecci[óo]n?\s+especial\b|\bjunta\s+central\s+fallera\b|\bcendra\s+digital\b|\bbdfallas\b|\bdistritofallas\b|\bactualidad\s+fallera\b|\bartista\s+faller|\bcomisi[óo]n\s+faller/i;
+  /\bfall[ae]s?\b|\bninots?\b|\bplant[àa]\b|\bcrem[àa]\b|\bsecci[óo]n?\s+especial\b|\bjunta\s+central\s+fallera\b|\bcendra\s+digital\b|\bbdfallas\b|\bdistritofallas\b|\bactualidad\s+fallera\b|\bartista\s+faller|\bcomisi[óo]n\s+faller|\bcomissi[óo]\s+faller|\bmuseu\s+faller\b|\bmuseo\s+fallero\b|\bllibret\b|\bmonument[o]?\s+faller/i;
 
 /**
  * Rejects Fallas-world pages that are about people/events/costumes (Falleras Mayores,
@@ -131,6 +154,30 @@ export function isSpecialistFallaUrl(url: string): boolean {
   }
 }
 
+export function isArchiveMediaUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    return ARCHIVE_MEDIA_DOMAINS.some((domain) =>
+      domain.includes('.')
+        ? host === domain || host.endsWith(`.${domain}`)
+        : host.includes(domain)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isArchiveOrExactCandidate(match: LensMatch): boolean {
+  const titleAndUrl = `${match.title} ${match.link}`;
+  if (
+    NON_MONUMENT_FALLA_EVENT_REGEX.test(titleAndUrl) &&
+    !EXPLICIT_MONUMENT_SIGNAL_REGEX.test(titleAndUrl)
+  ) {
+    return false;
+  }
+  return Boolean(match.isExactMatch || isArchiveMediaUrl(match.link));
+}
+
 /**
  * Returns true ONLY if the match genuinely relates to Fallas de València
  * (prevents generic non-Fallas pages like Wikipedia's "Concorde airplane" from polluting results).
@@ -147,6 +194,66 @@ export function isFallaRelevantMatch(match: LensMatch): boolean {
   if (match.isSpecialistSource || isSpecialistFallaUrl(match.link)) return true;
   const text = `${titleAndUrl} ${match.source ?? ''} ${match.pageSnippet ?? ''}`;
   return FALLA_RELEVANCE_REGEX.test(text);
+}
+
+/**
+ * Splits raw Lens/Web matches into confirmed Fallas matches and rescue candidates
+ * (exact visual matches or archive/video hosts whose titles may omit the word "falla").
+ * Enriches rescue candidates FIRST so pages like RTVE/NO-DO are not silently dropped
+ * before checking their actual meta description / JSON-LD / body text!
+ */
+export async function filterAndEnrichLensMatches(
+  rawMatches: LensMatch[],
+  maxEnrich = 4
+): Promise<{ matches: LensMatch[]; enrichedPages: number }> {
+  const directMatches: LensMatch[] = [];
+  const rescueCandidates: LensMatch[] = [];
+
+  for (const m of rawMatches) {
+    if (isFallaRelevantMatch(m)) {
+      directMatches.push(m);
+    } else if (isArchiveOrExactCandidate(m)) {
+      rescueCandidates.push(m);
+    }
+  }
+
+  let enrichedPages = 0;
+
+  // Enrich rescue candidates BEFORE filtering them out (prioritizing exact matches + archive hosts)
+  if (rescueCandidates.length > 0) {
+    rescueCandidates.sort((a, b) => {
+      const aExact = a.isExactMatch ? 1 : 0;
+      const bExact = b.isExactMatch ? 1 : 0;
+      if (aExact !== bExact) return bExact - aExact;
+      const aArch = isArchiveMediaUrl(a.link) ? 1 : 0;
+      const bArch = isArchiveMediaUrl(b.link) ? 1 : 0;
+      return bArch - aArch;
+    });
+    const toProbe = rescueCandidates.slice(0, 4);
+    enrichedPages += await enrichTopLensMatches(toProbe, toProbe.length);
+
+    for (const m of toProbe) {
+      if (isFallaRelevantMatch(m)) {
+        directMatches.push(m);
+      } else if (
+        m.isExactMatch &&
+        isArchiveMediaUrl(m.link) &&
+        directMatches.filter((x) => !isFallaRelevantMatch(x)).length < 2
+      ) {
+        // Keep exact matches on archive/video hosts (e.g. JS-rendered RTVE Play pages
+        // whose HTML doesn't include "falla" in the initial payload) so Gemini can inspect them.
+        directMatches.push(m);
+      }
+    }
+  }
+
+  const ranked = rankLensMatches(directMatches).slice(0, 10);
+  const needsEnrich = ranked.filter((m) => !m.pageSnippet || m.pageSnippet.length < 40);
+  if (needsEnrich.length > 0 && maxEnrich > 0) {
+    enrichedPages += await enrichTopLensMatches(needsEnrich, maxEnrich);
+  }
+
+  return { matches: ranked, enrichedPages };
 }
 
 export function rankLensMatches(matches: LensMatch[]): LensMatch[] {
@@ -227,6 +334,36 @@ function extractReadableSnippet(html: string): string | null {
         seen.add(val.toLowerCase());
         parts.push(val);
       }
+    }
+  }
+
+  // Also inspect JSON-LD descriptions/names (critical for RTVE Play / archive SPAs)
+  const ldRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let ldMatch: RegExpExecArray | null;
+  while ((ldMatch = ldRegex.exec(html)) !== null && parts.length < 6) {
+    try {
+      const rawJson = ldMatch[1].trim();
+      if (!rawJson) continue;
+      const parsed = JSON.parse(rawJson) as Record<string, unknown> | Array<Record<string, unknown>>;
+      const items = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed['@graph'])
+          ? (parsed['@graph'] as Array<Record<string, unknown>>)
+          : [parsed];
+      for (const item of items) {
+        for (const key of ['headline', 'name', 'description', 'uploadDate', 'datePublished']) {
+          const val = item?.[key];
+          if (typeof val === 'string') {
+            const clean = decodeHtmlEntities(val).trim();
+            if (clean.length >= 8 && !seen.has(clean.toLowerCase())) {
+              seen.add(clean.toLowerCase());
+              parts.push(clean.slice(0, 240));
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks
     }
   }
 
@@ -457,13 +594,18 @@ export async function searchWithSerpApiLens(params: {
       };
     }
 
-    let fallaOnly = rankLensMatches(pureRes.rawMatches.filter(isFallaRelevantMatch)).slice(0, 10);
+    let enrichedTotal = 0;
+    let filtered = await filterAndEnrichLensMatches(pureRes.rawMatches, 4);
+    let fallaOnly = filtered.matches;
+    enrichedTotal += filtered.enrichedPages;
 
-    // Pass B: If pure visual returned 0 Fallas matches, try Fallas-scoped multisearch
+    // Pass B: If pure visual returned 0 Fallas/archive matches, try Fallas-scoped multisearch
     if (fallaOnly.length === 0) {
       const scopedRes = await runLensQuery(params.apiKey, uploadJson.image_id, 'falla valencia');
       if (!scopedRes.error) {
-        fallaOnly = rankLensMatches(scopedRes.rawMatches.filter(isFallaRelevantMatch)).slice(0, 8);
+        filtered = await filterAndEnrichLensMatches(scopedRes.rawMatches, 4);
+        fallaOnly = filtered.matches.slice(0, 8);
+        enrichedTotal += filtered.enrichedPages;
       }
     }
 
@@ -475,18 +617,16 @@ export async function searchWithSerpApiLens(params: {
         status: 'no_matches',
         rawCount: 0,
         specialistCount: 0,
-        enrichedPages: 0,
+        enrichedPages: enrichedTotal,
       };
     }
-
-    const enrichedPages = await enrichTopLensMatches(fallaOnly, 4);
 
     return {
       matches: fallaOnly,
       status: 'ok',
       rawCount: fallaOnly.length,
       specialistCount,
-      enrichedPages,
+      enrichedPages: enrichedTotal,
     };
   } catch (err) {
     return {
@@ -501,6 +641,56 @@ export async function searchWithSerpApiLens(params: {
 }
 
 /**
+ * Builds the Stage-2 SerpApi Google query. For historical/archive/sepia images
+ * (e.g. RTVE NO-DO stills), drops the strict "artista" requirement and targets
+ * archival terms so historic video/postcard pages are not missed.
+ */
+export function buildDetectiveWebQueries(params: {
+  keywords: string[];
+  category?: FallaCategory;
+  yearHint?: number | null;
+  isHistoricalOrArchive?: boolean;
+  archiveSourceHint?: string | null;
+}): string[] {
+  const cleanKeywords = params.keywords
+    .map((k) => k.trim())
+    .filter((k) => k.length >= 3 && !/^(fallas?|falles|val[èe]ncia|monumento|ninot)$/i.test(k))
+    .slice(0, 4);
+
+  const queries: string[] = [];
+
+  if (params.isHistoricalOrArchive || params.archiveSourceHint) {
+    const archiveKw = cleanKeywords.filter(
+      (k) => !/^(rtve(?:\.es)?|no-?do|tve|archivo|filmoteca)$/i.test(k)
+    ).slice(0, 3);
+    const hintParts = ['fallas valencia'];
+    if (params.archiveSourceHint) {
+      hintParts.push(params.archiveSourceHint);
+    } else {
+      hintParts.push('NO-DO archivo historia');
+    }
+    if (archiveKw.length > 0) hintParts.push(...archiveKw);
+    if (params.yearHint) hintParts.push(String(params.yearHint));
+    queries.push(hintParts.join(' '));
+  }
+
+  if (cleanKeywords.length > 0) {
+    const stdParts = ['falla valencia', ...cleanKeywords.slice(0, 3)];
+    if (params.category === 'infantil') stdParts.push('infantil');
+    if (params.yearHint) stdParts.push(String(params.yearHint));
+    if (!params.isHistoricalOrArchive) {
+      stdParts.push('artista');
+    }
+    const stdQuery = stdParts.join(' ');
+    if (!queries.includes(stdQuery)) {
+      queries.push(stdQuery);
+    }
+  }
+
+  return queries.slice(0, 2);
+}
+
+/**
  * Automatic Stage-2 Fallas Detective Web Search via SerpApi Google Search.
  */
 export async function searchFallasWebWithSerpApi(params: {
@@ -508,60 +698,56 @@ export async function searchFallasWebWithSerpApi(params: {
   keywords: string[];
   category?: FallaCategory;
   yearHint?: number | null;
+  isHistoricalOrArchive?: boolean;
+  archiveSourceHint?: string | null;
 }): Promise<LensMatch[]> {
-  const cleanKeywords = params.keywords
-    .map((k) => k.trim())
-    .filter((k) => k.length >= 3 && !/^(fallas?|falles|val[èe]ncia|monumento|ninot)$/i.test(k))
-    .slice(0, 3);
-
-  if (cleanKeywords.length === 0) return [];
-
-  const queryParts = ['falla valencia', ...cleanKeywords];
-  if (params.category === 'infantil') queryParts.push('infantil');
-  if (params.yearHint) queryParts.push(String(params.yearHint));
-  queryParts.push('artista');
+  const queries = buildDetectiveWebQueries(params);
+  if (queries.length === 0) return [];
 
   try {
-    const searchUrl = new URL('https://serpapi.com/search.json');
-    searchUrl.searchParams.set('engine', 'google');
-    searchUrl.searchParams.set('q', queryParts.join(' '));
-    searchUrl.searchParams.set('hl', 'es');
-    searchUrl.searchParams.set('gl', 'es');
-    searchUrl.searchParams.set('num', '8');
-    searchUrl.searchParams.set('api_key', params.apiKey);
-
-    const res = await fetch(searchUrl.toString(), {
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) return [];
-
-    const json = (await res.json().catch(() => ({}))) as SerpApiGoogleResponse;
-    const matches: LensMatch[] = [];
+    const rawCombined: LensMatch[] = [];
     const seen = new Set<string>();
 
-    for (const item of json.organic_results ?? []) {
-      const title = item.title?.trim();
-      const link = item.link?.trim();
-      if (!title || !link || seen.has(link)) continue;
-      seen.add(link);
-      const candidate: LensMatch = {
-        title,
-        link,
-        source: item.source?.trim() || item.displayed_link?.trim(),
-        thumbnail: item.thumbnail?.trim(),
-        isSpecialistSource: isSpecialistFallaUrl(link),
-        pageSnippet: item.snippet?.trim(),
-      };
-      if (isFallaRelevantMatch(candidate)) {
-        matches.push(candidate);
-      }
-    }
+    await Promise.all(
+      queries.map(async (q) => {
+        try {
+          const searchUrl = new URL('https://serpapi.com/search.json');
+          searchUrl.searchParams.set('engine', 'google');
+          searchUrl.searchParams.set('q', q);
+          searchUrl.searchParams.set('hl', 'es');
+          searchUrl.searchParams.set('gl', 'es');
+          searchUrl.searchParams.set('num', '8');
+          searchUrl.searchParams.set('api_key', params.apiKey);
 
-    const ranked = rankLensMatches(matches).slice(0, 6);
-    if (ranked.length > 0) {
-      await enrichTopLensMatches(ranked, 3);
-    }
-    return ranked;
+          const res = await fetch(searchUrl.toString(), {
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!res.ok) return;
+
+          const json = (await res.json().catch(() => ({}))) as SerpApiGoogleResponse;
+          for (const item of json.organic_results ?? []) {
+            const title = item.title?.trim();
+            const link = item.link?.trim();
+            if (!title || !link || seen.has(link)) continue;
+            seen.add(link);
+            rawCombined.push({
+              title,
+              link,
+              source: item.source?.trim() || item.displayed_link?.trim(),
+              thumbnail: item.thumbnail?.trim(),
+              isSpecialistSource: isSpecialistFallaUrl(link),
+              pageSnippet: item.snippet?.trim(),
+            });
+          }
+        } catch {
+          // Keep results from any other query that succeeded
+        }
+      })
+    );
+
+    if (rawCombined.length === 0) return [];
+    const { matches } = await filterAndEnrichLensMatches(rawCombined, 3);
+    return matches.slice(0, 6);
   } catch {
     return [];
   }

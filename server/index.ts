@@ -492,6 +492,51 @@ app.get('/api/health', async (_req, res) => {
  * Crops the monument tightly using Gemini's normalized [ymin, xmin, ymax, xmax] (0..1000) box
  * ONLY when there is significant background clutter/sky/crowds (box area 8%..78% of image).
  */
+/**
+ * Detects pure B&W and sepia-tinted vintage photos using color-cast-invariant
+ * chroma dispersion (sepia stills have high HSV saturation, so naive saturation fails).
+ */
+async function detectVintageMonochromeTone(cleanBase64: string): Promise<boolean> {
+  try {
+    const buf = Buffer.from(cleanBase64, 'base64');
+    const raw = await sharp(buf)
+      .resize(32, 32, { fit: 'fill' })
+      .removeAlpha()
+      .toColorspace('srgb')
+      .raw()
+      .toBuffer();
+    const n = raw.length / 3;
+    if (n === 0) return false;
+    let sumRG = 0;
+    let sumGB = 0;
+    for (let i = 0; i < raw.length; i += 3) {
+      sumRG += (raw[i] - raw[i + 1]) / 255;
+      sumGB += (raw[i + 1] - raw[i + 2]) / 255;
+    }
+    const meanRG = sumRG / n;
+    const meanGB = sumGB / n;
+    let disp = 0;
+    for (let i = 0; i < raw.length; i += 3) {
+      disp +=
+        Math.abs((raw[i] - raw[i + 1]) / 255 - meanRG) +
+        Math.abs((raw[i + 1] - raw[i + 2]) / 255 - meanGB);
+    }
+    return disp / n < 0.045;
+  } catch {
+    return false;
+  }
+}
+
+function detectArchiveSourceHint(texts: string[]): string | null {
+  const joined = texts.join(' ');
+  if (/\brtve(?:\.es)?\b|\btve\b/i.test(joined)) return 'rtve.es NO-DO';
+  if (/\bno-?do\b/i.test(joined)) return 'NO-DO';
+  if (/\bfilmoteca\b/i.test(joined)) return 'Filmoteca';
+  if (/\bcanal\s*9\b|\brtvv\b|\bpunt\s*2\b/i.test(joined)) return 'RTVV archivo';
+  if (/\befe\b|\bhemeroteca\b|\bbivaldi\b|\beuropeana\b/i.test(joined)) return 'archivo histórico';
+  return null;
+}
+
 async function cropMonumentWithSharp(
   cleanBase64: string,
   box: [number, number, number, number]
@@ -1780,18 +1825,36 @@ app.post('/api/identify', async (req, res) => {
         catalogPhotoCandidates = catalogKeywordHits.filter((h) => Boolean(h.thumbUrl));
       }
 
+      // Detect monochrome/sepia footage & archive watermarks (e.g. rtve.es, NO-DO, Filmoteca)
+      const archiveSourceHint = detectArchiveSourceHint([
+        ...ocrTexts,
+        typeof body.userHint === 'string' ? body.userHint : '',
+      ]);
+      const isVintageTone = await detectVintageMonochromeTone(cleanBase64);
+      const isHistoricalOrArchive = Boolean(
+        isVintageTone ||
+          archiveSourceHint ||
+          (effectiveYearMin !== null && effectiveYearMin < 1995) ||
+          (result.year !== null && result.year < 1995)
+      );
+      const hasStrongLensHit =
+        lensResult.matches.some((m) => m.isExactMatch) || lensResult.specialistCount > 0;
+      const shouldRetryLensWithCrop =
+        !hasStrongLensHit || lensResult.rawCount < 2 || hasRejections;
+
       // Smart Auto-Crop when the monument occupies a small/cluttered portion of the frame
+      // or when Pass 1 Lens found no exact match or specialist Fallas portal (also strips watermarks like rtve.es!)
       let autoCropUsed = false;
       let croppedLensMatches: LensMatch[] = [];
       if (
         result.monumentBox &&
-        (lensResult.rawCount < 2 || hasRejections || semanticMatches.length === 0)
+        (shouldRetryLensWithCrop || semanticMatches.length === 0)
       ) {
         const croppedB64 = await cropMonumentWithSharp(cleanBase64, result.monumentBox);
         if (croppedB64) {
           autoCropUsed = true;
           const [cropLens, cropSem] = await Promise.all([
-            serpApiKey && body.useSerpApiLens !== false && (lensResult.rawCount < 2 || hasRejections)
+            serpApiKey && body.useSerpApiLens !== false && shouldRetryLensWithCrop
               ? searchWithSerpApiLens({
                   apiKey: serpApiKey,
                   imageBase64: croppedB64,
@@ -1840,17 +1903,22 @@ app.post('/api/identify', async (req, res) => {
         }
       }
 
+      const cropFoundStrongHit =
+        croppedLensMatches.some((m) => m.isExactMatch || m.isSpecialistSource);
+
       const detectiveWebMatches =
         serpApiKey &&
         body.useSerpApiLens !== false &&
-        keywords.length > 0 &&
-        (lensResult.rawCount < 2 || hasRejections) &&
-        croppedLensMatches.length === 0
+        (keywords.length > 0 || archiveSourceHint !== null) &&
+        ((isHistoricalOrArchive && !cropFoundStrongHit) ||
+          (shouldRetryLensWithCrop && croppedLensMatches.length === 0))
           ? await searchFallasWebWithSerpApi({
               apiKey: serpApiKey,
               keywords,
               category: effectiveCategory ?? result.category,
               yearHint: body.exifHints?.year ?? hintFilters.exactYear ?? ocrYear ?? result.year,
+              isHistoricalOrArchive,
+              archiveSourceHint,
             })
           : [];
 

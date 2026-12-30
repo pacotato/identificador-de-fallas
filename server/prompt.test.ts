@@ -13,12 +13,14 @@ import {
   findRejectedGalleryUrlsForFalla,
   findVerifiedCommunityMatches,
   getDb,
+  isMonochromeOrSepiaColorVec,
   listReferenceImages,
   loadSeedSnapshotIfEmpty,
   parseUserHintFilters,
   recordCommunityConfirmation,
   recordCommunityRejection,
   recordGalleryPhotoRejection,
+  removeGeologicalNoiseRows,
   searchCatalogByFilters,
   searchCatalogByKeywords,
 } from './db.js';
@@ -27,13 +29,17 @@ import {
   matchesBilingualQuery,
 } from './valencia-names.js';
 import {
+  buildDetectiveWebQueries,
   extractPhotosFromArticleHtml,
+  isArchiveMediaUrl,
+  isArchiveOrExactCandidate,
   isFallaRelevantMatch,
   isLikelySketchImage,
   isSafePublicImageUrl,
   isSpecialistFallaUrl,
   rankLensMatches,
 } from './lens.js';
+import { selectPriorityCandidates } from './vectorize-catalog.js';
 import { isCandidateRejected, localizeProviderError } from './providers.js';
 
 test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
@@ -803,4 +809,127 @@ test('searchCatalogByFilters filters across all 51k catalog records with decade 
   assert.ok(hits.length >= 1, 'Expected at least 1 Infantil hit for Islas Canarias in 2020-2026');
   assert.ok(hits.every((h) => h.category === 'infantil'));
   assert.ok(hits.every((h) => h.year !== null && h.year >= 2020 && h.year <= 2026));
+});
+
+test('archive media detection & exact-match rescue preserve RTVE/NO-DO candidates before filtering', () => {
+  assert.equal(isArchiveMediaUrl('https://www.rtve.es/play/videos/no-do/test/123/'), true);
+  assert.equal(isArchiveMediaUrl('https://bivaldi.gva.es/es/consulta/registro.do?id=1'), true);
+  assert.equal(isArchiveMediaUrl('https://www.todocoleccion.net/foto-antigua'), true);
+  assert.equal(isArchiveMediaUrl('https://evil-rtve.es.example.com/spam'), false);
+
+  const rtveNoFallaTitle = {
+    title: 'NO-DO núm. 690 A',
+    link: 'https://www.rtve.es/play/videos/no-do/not-690-a/1234/',
+    source: 'rtve.es',
+    isExactMatch: true,
+  };
+  assert.equal(isFallaRelevantMatch(rtveNoFallaTitle), false);
+  assert.equal(isArchiveOrExactCandidate(rtveNoFallaTitle), true);
+
+  // Event pages like Fallera Mayor remain strictly blocked even on archive hosts
+  assert.equal(
+    isArchiveOrExactCandidate({
+      title: 'Exaltación de la Fallera Mayor 1960',
+      link: 'https://www.rtve.es/play/videos/1234/',
+      isExactMatch: true,
+    }),
+    false
+  );
+
+  // Expanded Fallas relevance terms
+  assert.equal(
+    isFallaRelevantMatch({
+      title: 'Archivo del Museu Faller — Llibret 1958',
+      link: 'https://example.org/item',
+    }),
+    true
+  );
+});
+
+test('buildDetectiveWebQueries adapts queries for historical/archive stills', () => {
+  const archiveQueries = buildDetectiveWebQueries({
+    keywords: ['rtve.es', 'luna', 'tejado'],
+    yearHint: 1960,
+    isHistoricalOrArchive: true,
+    archiveSourceHint: 'rtve.es NO-DO',
+  });
+  assert.ok(archiveQueries.length >= 1);
+  assert.ok(archiveQueries[0].includes('rtve.es NO-DO'));
+  assert.ok(archiveQueries[0].includes('luna'));
+  assert.ok(archiveQueries[0].includes('1960'));
+  assert.ok(!archiveQueries.some((q) => /\bartista\b/i.test(q)));
+
+  const modernQueries = buildDetectiveWebQueries({
+    keywords: ['kromatica'],
+    yearHint: 2023,
+    isHistoricalOrArchive: false,
+  });
+  assert.ok(modernQueries.some((q) => q.includes('artista')));
+});
+
+test('sepia/monochrome detection and luminance-based similarity match sepia vs B&W frames', () => {
+  const bwVec: number[] = [];
+  const sepiaVec: number[] = [];
+  const colorVec: number[] = [];
+
+  for (let i = 0; i < 64; i++) {
+    const lum = (i % 8) / 10 + 0.1;
+    // Neutral B&W
+    bwVec.push(lum, lum, lum);
+    // Sepia cast (uniform warm offset, high raw HSV saturation but near-zero chroma dispersion)
+    sepiaVec.push(Math.min(1, lum + 0.12), Math.min(1, lum + 0.04), Math.max(0, lum - 0.06));
+    // Strong alternating color regions (genuine color photo)
+    if (i < 32) {
+      colorVec.push(0.1, 0.4, 0.9);
+    } else {
+      colorVec.push(0.9, 0.2, 0.1);
+    }
+  }
+
+  assert.equal(isMonochromeOrSepiaColorVec(bwVec), true);
+  assert.equal(isMonochromeOrSepiaColorVec(sepiaVec), true);
+  assert.equal(isMonochromeOrSepiaColorVec(colorVec), false);
+
+  const sim = computeVisualSimilarity(
+    { dHash: 'aaaaaaaaaaaaaaaa', colorVec: sepiaVec },
+    { dHash: 'aaaaaaaaaaaaaaaa', colorVec: bwVec }
+  );
+  assert.ok(sim >= 98, `Expected sepia vs B&W with identical luminance layout to score >=98, got ${sim}`);
+});
+
+test('selectPriorityCandidates reserves quota for real historical pre-1995 fallas', () => {
+  loadSeedSnapshotIfEmpty();
+  const candidates = selectPriorityCandidates(new Set(), 100);
+  const pre1995 = candidates.filter((c) => c.year !== null && c.year < 1995 && c.source !== 'valencia_boceto');
+  assert.ok(
+    pre1995.length >= 10,
+    `Expected reserved historical pre-1995 candidates in top 100, got ${pre1995.length}`
+  );
+});
+
+test('removeGeologicalNoiseRows cleans confirmed geological faults while preserving València Fallas', () => {
+  loadSeedSnapshotIfEmpty();
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT OR REPLACE INTO reference_images
+     (id, source, title, year, commission, artist, motto, category, section, page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at)
+     VALUES (?, 'wikimedia', ?, 1951, ?, NULL, NULL, 'grande', NULL, 'https://commons.wikimedia.org/wiki/File:Test.jpg', 'https://example.com/t.jpg', NULL, NULL, '0000000000000000', '[]', ?)`
+  ).run('wm-test-camorro', 'IMG 1951. Falla de la Sierra del Camorro', 'la Sierra del Camorro', now);
+  db.prepare(
+    `INSERT OR REPLACE INTO reference_images
+     (id, source, title, year, commission, artist, motto, category, section, page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at)
+     VALUES (?, 'wikimedia', ?, 2024, ?, NULL, NULL, 'grande', NULL, 'https://commons.wikimedia.org/wiki/File:Test2.jpg', 'https://example.com/t2.jpg', NULL, NULL, '0000000000000000', '[]', ?)`
+  ).run('wm-test-sierra-martes', 'Falla Sierra Martés - Miguel Servet 2024', 'Sierra Martés - Miguel Servet', now);
+
+  removeGeologicalNoiseRows(db);
+
+  assert.equal(
+    db.prepare('SELECT id FROM reference_images WHERE id = ?').get('wm-test-camorro'),
+    undefined
+  );
+  assert.ok(
+    db.prepare('SELECT id FROM reference_images WHERE id = ?').get('wm-test-sierra-martes')
+  );
+  db.prepare('DELETE FROM reference_images WHERE id = ?').run('wm-test-sierra-martes');
 });

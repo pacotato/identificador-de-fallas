@@ -174,8 +174,37 @@ export function getDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_gal_rej_key ON gallery_photo_rejections(falla_key);
   `);
 
+  removeGeologicalNoiseRows(db);
+
   dbInstance = db;
   return db;
+}
+
+/**
+ * Deletes confirmed non-Falla geological fault entries pulled from Wikimedia Commons
+ * (where Spanish "falla" collides with geological "fault" / "falla de la Sierra del Camorro").
+ * Leaves authentic València Fallas records (e.g. "Sierra Martés", "Celso Sierra", "Arquitecte") untouched.
+ */
+export function removeGeologicalNoiseRows(db?: DatabaseSync): number {
+  const target = db ?? getDb();
+  const res = target
+    .prepare(
+      `DELETE FROM reference_images
+       WHERE source = 'wikimedia'
+         AND (
+           lower(title) LIKE '%sierra del camorro%'
+           OR lower(title) LIKE '%nootka fault%'
+           OR lower(title) LIKE '%riding the fault%'
+           OR lower(title) LIKE '%geological fault%'
+           OR lower(title) LIKE '%san andreas fault%'
+           OR lower(title) LIKE '%fault line%'
+           OR lower(title) LIKE '%anticlinal%'
+           OR lower(title) LIKE '%cabalgamiento%'
+           OR lower(title) LIKE '%casal falla%'
+         )`
+    )
+    .run();
+  return Number(res.changes ?? 0);
 }
 
 interface GeoJsonFeature {
@@ -1268,10 +1297,54 @@ function centeredCosineSimilarity(a: number[], b: number[]): number {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
+/**
+ * Color-cast-invariant chroma dispersion over an 8x8 RGB descriptor (192 floats).
+ * Distinguishes pure B&W and sepia-tinted historical photos (low dispersion < 0.045,
+ * even when sepia has high raw HSV saturation!) from genuine color photos (> 0.09).
+ */
+export function isMonochromeOrSepiaColorVec(vec: number[]): boolean {
+  if (vec.length < 3 || vec.length % 3 !== 0) return false;
+  const n = vec.length / 3;
+  let sumRG = 0;
+  let sumGB = 0;
+  for (let i = 0; i < vec.length; i += 3) {
+    sumRG += vec[i] - vec[i + 1];
+    sumGB += vec[i + 1] - vec[i + 2];
+  }
+  const meanRG = sumRG / n;
+  const meanGB = sumGB / n;
+  let disp = 0;
+  for (let i = 0; i < vec.length; i += 3) {
+    disp += Math.abs(vec[i] - vec[i + 1] - meanRG) + Math.abs(vec[i + 1] - vec[i + 2] - meanGB);
+  }
+  return disp / n < 0.045;
+}
+
+function toLuminanceVec(vec: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < vec.length; i += 3) {
+    out.push(0.299 * vec[i] + 0.587 * vec[i + 1] + 0.114 * vec[i + 2]);
+  }
+  return out;
+}
+
 export function computeVisualSimilarity(a: VisualSignature, b: VisualSignature): number {
   const hamming = hammingDistanceHex(a.dHash, b.dHash);
   const hashSim = Math.max(0, 1 - hamming / 64);
-  const colorCorr = Math.max(0, centeredCosineSimilarity(a.colorVec, b.colorVec));
+
+  // If either photo is monochrome or sepia-tinted, compare spatial luminance structure
+  // instead of raw RGB so a sepia archive still isn't penalized against neutral B&W or color!
+  const useLuminance =
+    a.colorVec.length === b.colorVec.length &&
+    a.colorVec.length >= 3 &&
+    a.colorVec.length % 3 === 0 &&
+    (isMonochromeOrSepiaColorVec(a.colorVec) || isMonochromeOrSepiaColorVec(b.colorVec));
+  const colorCorr = Math.max(
+    0,
+    useLuminance
+      ? centeredCosineSimilarity(toLuminanceVec(a.colorVec), toLuminanceVec(b.colorVec))
+      : centeredCosineSimilarity(a.colorVec, b.colorVec)
+  );
 
   // Strict perceptual gate: two genuinely matching frames have dHash Hamming distance <= 14.
   // Unrelated outdoor photos (blue sky + warm monument) have Hamming ~24-38 and must NOT score high.
