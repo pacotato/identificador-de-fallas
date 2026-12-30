@@ -256,12 +256,20 @@ export async function filterAndEnrichLensMatches(
   return { matches: ranked, enrichedPages };
 }
 
+const GENERIC_NON_MONUMENT_PAGE_RE =
+  /\/artista\/|\/artistas\/|\/tag\/|\/categoria\/|\/category\/|nos-ha-dejado|fallece|fallecimiento|ha muerto|obituario|en memoria|exposición|exposicion|semana santa/i;
+
 export function rankLensMatches(matches: LensMatch[]): LensMatch[] {
   return [...matches].sort((a, b) => {
     // Exact visual matches come first!
     const aExact = a.isExactMatch ? 1 : 0;
     const bExact = b.isExactMatch ? 1 : 0;
     if (aExact !== bExact) return bExact - aExact;
+
+    // Demote generic artist profile/tag/obituary pages below specific monument/archive hits
+    const aGen = GENERIC_NON_MONUMENT_PAGE_RE.test(`${a.title} ${a.link}`) ? 1 : 0;
+    const bGen = GENERIC_NON_MONUMENT_PAGE_RE.test(`${b.title} ${b.link}`) ? 1 : 0;
+    if (aGen !== bGen) return aGen - bGen;
 
     const aSpec = a.isSpecialistSource ? 1 : 0;
     const bSpec = b.isSpecialistSource ? 1 : 0;
@@ -661,29 +669,44 @@ export function buildDetectiveWebQueries(params: {
 
   if (params.isHistoricalOrArchive || params.archiveSourceHint) {
     const archiveKw = cleanKeywords.filter(
-      (k) => !/^(rtve(?:\.es)?|no-?do|tve|archivo|filmoteca)$/i.test(k)
+      (k) => !/^(rtve(?:\.es)?|no-?do|tve|archivo|filmoteca|antigua|falla antigua)$/i.test(k)
     ).slice(0, 3);
     const hintParts = ['fallas valencia'];
-    if (params.archiveSourceHint) {
+    if (params.archiveSourceHint && /rtve/i.test(params.archiveSourceHint)) {
+      hintParts.push('(site:rtve.es/play/videos/no-do OR "NO-DO" OR "blanco y negro")');
+    } else if (params.archiveSourceHint) {
       hintParts.push(params.archiveSourceHint);
     } else {
-      hintParts.push('NO-DO archivo historia');
+      hintParts.push('"NO-DO" OR "blanco y negro" OR "foto antigua"');
     }
     if (archiveKw.length > 0) hintParts.push(...archiveKw);
-    if (params.yearHint) hintParts.push(String(params.yearHint));
+    if (params.yearHint) {
+      hintParts.push(String(params.yearHint));
+    } else {
+      hintParts.push('-2026 -2025 -2024');
+    }
     queries.push(hintParts.join(' '));
   }
 
   if (cleanKeywords.length > 0) {
-    const stdParts = ['falla valencia', ...cleanKeywords.slice(0, 3)];
-    if (params.category === 'infantil') stdParts.push('infantil');
-    if (params.yearHint) stdParts.push(String(params.yearHint));
-    if (!params.isHistoricalOrArchive) {
-      stdParts.push('artista');
-    }
-    const stdQuery = stdParts.join(' ');
-    if (!queries.includes(stdQuery)) {
-      queries.push(stdQuery);
+    const stdKeywords = params.isHistoricalOrArchive
+      ? cleanKeywords.filter((k) => !/^(rtve(?:\.es)?|no-?do|tve|archivo|filmoteca)$/i.test(k))
+      : cleanKeywords;
+    if (stdKeywords.length > 0) {
+      const stdParts = ['falla valencia', ...stdKeywords.slice(0, 3)];
+      if (params.category === 'infantil') stdParts.push('infantil');
+      if (params.yearHint) {
+        stdParts.push(String(params.yearHint));
+      } else if (params.isHistoricalOrArchive) {
+        stdParts.push('-2026 -2025 -2024');
+      }
+      if (!params.isHistoricalOrArchive) {
+        stdParts.push('artista');
+      }
+      const stdQuery = stdParts.join(' ');
+      if (!queries.includes(stdQuery)) {
+        queries.push(stdQuery);
+      }
     }
   }
 

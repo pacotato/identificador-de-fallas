@@ -854,10 +854,24 @@ test('buildDetectiveWebQueries adapts queries for historical/archive stills', ()
     archiveSourceHint: 'rtve.es NO-DO',
   });
   assert.ok(archiveQueries.length >= 1);
-  assert.ok(archiveQueries[0].includes('rtve.es NO-DO'));
+  assert.ok(archiveQueries[0].includes('NO-DO'));
   assert.ok(archiveQueries[0].includes('luna'));
   assert.ok(archiveQueries[0].includes('1960'));
   assert.ok(!archiveQueries.some((q) => /\bartista\b/i.test(q)));
+
+  const undatedArchiveQueries = buildDetectiveWebQueries({
+    keywords: ['rtve.es', 'luna', 'tejado'],
+    isHistoricalOrArchive: true,
+    archiveSourceHint: 'rtve.es NO-DO',
+  });
+  assert.ok(undatedArchiveQueries[0].includes('-2026'));
+
+  const ranked = rankLensMatches([
+    { title: 'Nos ha dejado el artista José Azpeitia', link: 'https://www.cendradigital.com/2020/12/23/nos-ha-dejado/', isSpecialistSource: true },
+    { title: 'JOSÉ BALLESTER | Artista fallero', link: 'https://www.bdfallas.com/artista/jose-ballester/596/', isSpecialistSource: true },
+    { title: 'PLAZA DEL PILAR (1966) | BDFallas', link: 'https://www.bdfallas.com/falla/plaza-del-pilar/7222/', isSpecialistSource: true },
+  ]);
+  assert.equal(ranked[0].link, 'https://www.bdfallas.com/falla/plaza-del-pilar/7222/');
 
   const modernQueries = buildDetectiveWebQueries({
     keywords: ['kromatica'],
