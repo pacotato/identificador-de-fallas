@@ -2598,29 +2598,28 @@ export function exportSeedSnapshot(): {
     Record<string, unknown>
   >;
   for (const r of refRows) {
-    lines.push(
-      JSON.stringify({
-        t: 'ref',
-        r: [
-          r.id,
-          r.source,
-          r.title,
-          r.year,
-          r.commission,
-          r.artist,
-          r.motto,
-          r.category,
-          r.section,
-          r.page_url,
-          r.thumb_url,
-          r.lat,
-          r.lng,
-          r.dhash,
-          r.color_vec,
-          r.indexed_at,
-        ],
-      })
-    );
+    const arr: unknown[] = [
+      r.id,
+      r.source,
+      r.title,
+      r.year,
+      r.commission,
+      r.artist,
+      r.motto,
+      r.category,
+      r.section,
+      r.page_url,
+      r.thumb_url,
+      r.lat,
+      r.lng,
+      r.dhash,
+      r.color_vec,
+      r.indexed_at,
+    ];
+    if (r.v_dhash != null || r.top_dhash != null) {
+      arr.push(r.v_dhash ?? null, r.top_dhash ?? null);
+    }
+    lines.push(JSON.stringify({ t: 'ref', r: arr }));
   }
 
   fs.mkdirSync(path.dirname(seedPath), { recursive: true });
@@ -2667,8 +2666,8 @@ export function loadSeedSnapshotIfEmpty(): boolean {
   const insRef = db.prepare(`
     INSERT OR IGNORE INTO reference_images (
       id, source, title, year, commission, artist, motto, category, section,
-      page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at, v_dhash, top_dhash
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const firstNewline = rawBuf.indexOf(10);
@@ -2742,7 +2741,9 @@ export function loadSeedSnapshotIfEmpty(): boolean {
               r[12] == null ? null : Number(r[12]),
               String(r[13] ?? ''),
               String(r[14] ?? '[]'),
-              String(r[15] ?? nowIso)
+              String(r[15] ?? nowIso),
+              r[16] == null ? null : String(r[16]),
+              r[17] == null ? null : String(r[17])
             );
           }
         }
@@ -2810,7 +2811,9 @@ export function loadSeedSnapshotIfEmpty(): boolean {
             r.lng == null ? null : Number(r.lng),
             String(r.dhash ?? ''),
             String(r.color_vec ?? '[]'),
-            String(r.indexed_at ?? nowIso)
+            String(r.indexed_at ?? nowIso),
+            null,
+            null
           );
         }
       }
@@ -2855,8 +2858,8 @@ export async function loadSeedSnapshotIfEmptyAsync(): Promise<boolean> {
   const insRef = db.prepare(`
     INSERT OR IGNORE INTO reference_images (
       id, source, title, year, commission, artist, motto, category, section,
-      page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      page_url, thumb_url, lat, lng, dhash, color_vec, indexed_at, v_dhash, top_dhash
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const gunzip = zlib.createGunzip();
@@ -2941,7 +2944,9 @@ export async function loadSeedSnapshotIfEmptyAsync(): Promise<boolean> {
           r[12] == null ? null : Number(r[12]),
           String(r[13] ?? ''),
           String(r[14] ?? '[]'),
-          String(r[15] ?? nowIso)
+          String(r[15] ?? nowIso),
+          r[16] == null ? null : String(r[16]),
+          r[17] == null ? null : String(r[17])
         );
       }
     }
