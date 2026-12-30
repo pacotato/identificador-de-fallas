@@ -48,7 +48,7 @@ export function buildExistingAngleCounts(entries: FallaAngleKeyInput[]): Map<str
 }
 
 /**
- * Selects high-impact priority monuments from our 51,000-image catalog to embed first:
+ * Selects high-impact priority monuments from our 65,131-image catalog to embed first:
  * - Reserves VECTOR_HISTORICAL_RESERVE_PCT (default 15%) of every batch for real pre-1995
  *   photos (balanced oldest-first across 1930-1994) so vintage neighborhood fallas are not
  *   buried at the very end of the free-tier queue!

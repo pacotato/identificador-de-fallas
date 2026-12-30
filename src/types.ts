@@ -22,7 +22,8 @@ export type ReferenceSource =
   | 'gremioartistas'
   | 'josesoriano'
   | 'europeana'
-  | 'loratpenat';
+  | 'loratpenat'
+  | 'bayarri';
 
 export type MatchSource =
   | 'local_archive'

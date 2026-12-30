@@ -44,7 +44,7 @@ import {
   buildFallaAngleKey,
   selectPriorityCandidates,
 } from './vectorize-catalog.js';
-import { isCandidateRejected, localizeProviderError } from './providers.js';
+import { isCandidateRejected, localizeProviderError, selectTursoFastPathCandidate } from './providers.js';
 
 test('parseIdentificationResponse parses fenced JSON with grounding sources', () => {
   const raw = `Aquí tienes la ficha:
@@ -1007,4 +1007,28 @@ test('removeGeologicalNoiseRows cleans confirmed geological faults while preserv
     db.prepare('SELECT id FROM reference_images WHERE id = ?').get('wm-test-sierra-martes')
   );
   db.prepare('DELETE FROM reference_images WHERE id = ?').run('wm-test-sierra-martes');
+});
+
+test('selectTursoFastPathCandidate only approves high-confidence complete real photos', () => {
+  const base = {
+    id: 'bdf-1',
+    source: 'bdfallas' as const,
+    title: 'Plaza del Pilar 2024',
+    year: 2024,
+    commission: 'Plaza del Pilar',
+    artist: 'Paco Torres',
+    motto: 'Test',
+    category: 'grande' as const,
+    section: 'Sección Especial',
+    pageUrl: 'https://www.bdfallas.com/falla/1/',
+    thumbUrl: 'https://www.bdfallas.com/static/public/fotos/1.webp',
+    lat: null,
+    lng: null,
+    similarity: 84,
+  };
+  assert.equal(selectTursoFastPathCandidate([base])?.id, 'bdf-1');
+  assert.equal(selectTursoFastPathCandidate([{ ...base, similarity: 70 }]), null);
+  assert.equal(selectTursoFastPathCandidate([{ ...base, artist: null }]), null);
+  assert.equal(selectTursoFastPathCandidate([{ ...base, source: 'valencia_boceto' }]), null);
+  assert.equal(selectTursoFastPathCandidate([{ ...base, title: 'Falla 1946 [Esbós]' }]), null);
 });

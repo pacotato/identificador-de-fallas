@@ -2162,7 +2162,9 @@ export function findReferenceGalleryByMetadata(
                                             ? 'Europeana'
                                             : r.source === 'loratpenat'
                                               ? 'Falla Lo Rat Penat'
-                                              : 'Open Data València',
+                                              : r.source === 'bayarri'
+                                                ? 'Álbum Bayarri'
+                                                : 'Open Data València',
       });
     }
   }

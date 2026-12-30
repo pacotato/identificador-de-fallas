@@ -62,6 +62,7 @@ import {
   isCandidateRejected,
   localizeProviderError,
   ProviderError,
+  selectTursoFastPathCandidate,
   translateResultFieldsWithGemini,
   verifyAndAttachVisualCandidates,
 } from './providers.js';
@@ -1722,30 +1723,23 @@ app.post('/api/identify', async (req, res) => {
       }
     }
 
-    // Layer 2a & 2b IN PARALLEL:
-    // - SerpApi Google Lens + Deep Page Reader (0 LLM tokens!)
+    // Layer 2a & 2b:
     // - Cloud Semantic Vector Search (Gemini Embedding 2 -> Turso DiskANN 512-dim, angle-invariant!)
+    // - SerpApi Google Lens + Deep Page Reader (0 LLM tokens!)
+    // Optimization (Turso-first fast path): when Turso is configured and SerpApi is active,
+    // check Turso semantic vectors FIRST (~200-400ms). If a high-confidence real monument
+    // candidate (>=78% cosine) is visually confirmed side-by-side by Gemini as same_monument,
+    // we return immediately and save the monthly SerpApi Google Lens quota (250/mo)!
     const serpApiKey = req.header('x-serpapi-key')?.trim() || process.env.SERPAPI_API_KEY?.trim();
     const apiKey = req.header('x-api-key')?.trim() || process.env.GEMINI_API_KEY?.trim();
     const cleanBase64 = body.imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
     const hintFilters = parseUserHintFilters(body.userHint);
+    const model =
+      typeof body.model === 'string' && body.model.trim().length > 0
+        ? body.model.trim()
+        : process.env.GEMINI_MODEL?.trim() || GEMINI_MODELS[0];
 
-    const lensPromise: Promise<LensSearchResult> =
-      serpApiKey && body.useSerpApiLens !== false
-        ? searchWithSerpApiLens({
-            apiKey: serpApiKey,
-            imageBase64: body.lensImageBase64 || cleanBase64,
-            mimeType: 'image/jpeg',
-          })
-        : Promise.resolve({
-            matches: [],
-            status: 'skipped',
-            rawCount: 0,
-            specialistCount: 0,
-            enrichedPages: 0,
-          });
-
-    const semanticPromise: Promise<{ used: boolean; matches: ReferenceImageRecord[] }> =
+    const runSemanticSearch = (): Promise<{ used: boolean; matches: ReferenceImageRecord[] }> =>
       apiKey && isTursoConfigured()
         ? embedImageWithGemini(body.lensImageBase64 || cleanBase64, mimeType, apiKey)
             .then(async (vec) => {
@@ -1762,7 +1756,92 @@ app.post('/api/identify', async (req, res) => {
             .catch(() => ({ used: false, matches: [] }))
         : Promise.resolve({ used: false, matches: [] });
 
-    const [lensResult, semanticInit] = await Promise.all([lensPromise, semanticPromise]);
+    const runLensSearch = (): Promise<LensSearchResult> =>
+      serpApiKey && body.useSerpApiLens !== false
+        ? searchWithSerpApiLens({
+            apiKey: serpApiKey,
+            imageBase64: body.lensImageBase64 || cleanBase64,
+            mimeType: 'image/jpeg',
+          })
+        : Promise.resolve({
+            matches: [],
+            status: 'skipped',
+            rawCount: 0,
+            specialistCount: 0,
+            enrichedPages: 0,
+          });
+
+    let semanticInit: { used: boolean; matches: ReferenceImageRecord[] };
+    let lensResult: LensSearchResult;
+
+    const tryTursoFirst =
+      Boolean(apiKey) &&
+      isTursoConfigured() &&
+      Boolean(serpApiKey) &&
+      body.useSerpApiLens !== false &&
+      !hasRejections &&
+      !body.skipLocalMatch;
+
+    if (tryTursoFirst) {
+      semanticInit = await runSemanticSearch();
+      const nonRejectedSem = semanticInit.matches.filter(
+        (m) =>
+          !isCandidateRejected(
+            { year: m.year, commission: m.commission ?? m.title, motto: m.motto, referenceImageUrl: m.thumbUrl },
+            rejectedCandidates
+          )
+      );
+      const fastCandidate = selectTursoFastPathCandidate(nonRejectedSem, 78);
+      if (fastCandidate && apiKey) {
+        try {
+          const candB64 = await fetchReferenceImageAsBase64(fastCandidate.thumbUrl, 640);
+          if (candB64) {
+            const cmp = await compareTwoFallaPhotosWithGemini({
+              apiKey,
+              model,
+              userImageBase64: cleanBase64,
+              userMimeType: mimeType,
+              candidateImageBase64: candB64,
+              language,
+            });
+            if (cmp && cmp.image2IsMonument && cmp.verdict === 'same_monument' && cmp.score >= 82) {
+              const diag: AnalysisDiagnostics = {
+                lensStatus: 'skipped',
+                lensMatchesCount: 0,
+                lensSpecialistCount: 0,
+                lensEnrichedPages: 0,
+                semanticSearchUsed: true,
+                semanticMatchesCount: nonRejectedSem.length,
+                hintFilterUsed: hintFilters.hasStructuredFilter,
+                geminiSearchUsed: false,
+                localImagesChecked,
+                gpsNearbyCount: nearbyCommissions.length,
+                historicalChecked: dbStats.historicalCount > 0,
+              };
+              const confirmedId = buildReferenceCatalogIdentification(
+                { ...fastCandidate, similarity: Math.max(fastCandidate.similarity ?? 80, cmp.score) },
+                nonRejectedSem,
+                nearbyCommissions,
+                diag,
+                language
+              );
+              confirmedId.confidence = 'alta';
+              confirmedId.confidenceScore = Math.min(98, Math.max(85, cmp.score));
+              if (cmp.reason) confirmedId.visualClues = [cmp.reason, ...confirmedId.visualClues];
+              confirmedId.requiresVisualConfirmation = true;
+              res.json(confirmedId);
+              return;
+            }
+          }
+        } catch {
+          // Fall through cleanly to Google Lens
+        }
+      }
+      // Turso did not confirm a definitive match — run Google Lens reusing semanticInit!
+      lensResult = await runLensSearch();
+    } else {
+      [lensResult, semanticInit] = await Promise.all([runLensSearch(), runSemanticSearch()]);
+    }
 
     let semanticMatches: ReferenceImageRecord[] = semanticInit.matches.filter(
       (m) =>
@@ -1828,11 +1907,6 @@ app.post('/api/identify', async (req, res) => {
       });
       return;
     }
-
-    const model =
-      typeof body.model === 'string' && body.model.trim().length > 0
-        ? body.model.trim()
-        : process.env.GEMINI_MODEL?.trim() || GEMINI_MODELS[0];
 
     const useSearchGrounding = body.useSearchGrounding !== false;
 

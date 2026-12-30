@@ -455,11 +455,27 @@ export async function identifyWithGemini(params: IdentifyParams): Promise<FallaI
 }
 
 /**
+ * Selects a high-confidence semantic vector match eligible for the Turso-first fast path
+ * (skips SerpApi Google Lens when Gemini visually confirms `same_monument`, saving the 250/mo quota).
+ */
+export function selectTursoFastPathCandidate(
+  matches: ReferenceImageRecord[],
+  minSimilarity = 78
+): ReferenceImageRecord | null {
+  if (matches.length === 0) return null;
+  const top = matches[0];
+  if ((top.similarity ?? 0) < minSimilarity) return null;
+  if (top.source === 'valencia_boceto') return null;
+  if (/\[esb[oòó]s\]|\bbocet/i.test(`${top.title} ${top.thumbUrl}`)) return null;
+  if (!top.commission || !top.year || !top.artist || !top.thumbUrl) return null;
+  return top;
+}
+
+/**
  * Generates a 512-dimensional L2-normalized multimodal image embedding using Gemini Embedding 2
  * (100% free tier on Google AI Studio). Used for angle-invariant semantic vector search in Turso.
+ * Includes a 5-minute 429 circuit breaker so exhausted free-tier quotas don't add wasted latency.
  */
-// Circuit breaker so an exhausted free-tier embedding quota (HTTP 429) doesn't
-// add wasted latency on every user upload until the cooldown expires.
 let embeddingCooldownUntilMs = 0;
 
 export async function embedImageWithGemini(
